@@ -1,0 +1,693 @@
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::cli::RunConfig;
+
+pub const REPORT_SCHEMA_VERSION: u32 = 1;
+pub const CORPUS_VERSION: &str = "astrolabe-corpus-v1";
+
+/// Helios `GET /metrics?format=json` point-in-time snapshot.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeliosMetrics {
+    pub prefill_tokens: u64,
+    pub generated_tokens: u64,
+    pub draft_steps: u64,
+    pub verify_steps: u64,
+    pub verification_drafts: u64,
+    pub verification_rounds: u64,
+    pub accepted_drafts: u64,
+    pub draft_rounds: u64,
+    pub active: u64,
+    pub pending: u64,
+    pub completed: u64,
+    pub reasoning_budget_cuts: u64,
+    pub failed: u64,
+    pub replay_gpu_ns: u64,
+    pub replay_readiness_wait_ns: u64,
+    pub replay_readiness_samples: u64,
+    pub reused_tokens: u64,
+    pub cached_pages: u64,
+    pub free_pages: u64,
+    pub total_pages: u64,
+    pub page_tokens: u64,
+    pub host_hits: u64,
+    pub host_reused_tokens: u64,
+    pub host_memory_records: u64,
+    pub host_disk_records: u64,
+    pub host_bytes_out: u64,
+    pub host_bytes_in: u64,
+    pub decode_weight_bytes: u64,
+    pub learned_drafter: bool,
+    pub input_decoded_images_total: u64,
+    pub input_prepared_images_total: u64,
+    pub input_cache_payload_hits_total: u64,
+}
+
+/// Delta computed between two Helios metric snapshots (after - before).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HeliosMetricsDelta {
+    pub wall_s: f64,
+    pub prefill_tokens: u64,
+    pub generated_tokens: u64,
+    pub draft_steps: u64,
+    pub verify_steps: u64,
+    pub verification_drafts: u64,
+    pub verification_rounds: u64,
+    pub accepted_drafts: u64,
+    pub draft_rounds: u64,
+    pub completed: u64,
+    pub reasoning_budget_cuts: u64,
+    pub failed: u64,
+    pub replay_gpu_ns: u64,
+    pub reused_tokens: u64,
+    pub host_hits: u64,
+    pub host_reused_tokens: u64,
+    pub decode_weight_bytes: u64,
+    pub learned_drafter: bool,
+
+    // Derived rates independent of MTP vs with MTP
+    pub verify_steps_per_sec: Option<f64>,
+    pub draft_steps_per_sec: Option<f64>,
+    pub mtp_acceptance_rate: Option<f64>,
+    pub tokens_per_verify_step: Option<f64>,
+    pub effective_weight_bandwidth_gb_s: Option<f64>,
+    pub gpu_utilization_ratio: Option<f64>,
+}
+
+impl HeliosMetricsDelta {
+    pub fn between(before: &HeliosMetrics, after: &HeliosMetrics, wall_s: f64) -> Self {
+        let verify_steps = after.verify_steps.saturating_sub(before.verify_steps);
+        let draft_steps = after.draft_steps.saturating_sub(before.draft_steps);
+        let generated_tokens = after
+            .generated_tokens
+            .saturating_sub(before.generated_tokens);
+        let verification_drafts = after
+            .verification_drafts
+            .saturating_sub(before.verification_drafts);
+        let accepted_drafts = after.accepted_drafts.saturating_sub(before.accepted_drafts);
+        let replay_gpu_ns = after.replay_gpu_ns.saturating_sub(before.replay_gpu_ns);
+        let decode_weight_bytes = after.decode_weight_bytes.max(before.decode_weight_bytes);
+
+        let verify_steps_per_sec = (wall_s > 0.0 && verify_steps > 0)
+            .then_some(verify_steps as f64 / wall_s);
+        let draft_steps_per_sec = (wall_s > 0.0 && draft_steps > 0)
+            .then_some(draft_steps as f64 / wall_s);
+        let mtp_acceptance_rate = (verification_drafts > 0)
+            .then_some(accepted_drafts as f64 / verification_drafts as f64);
+        let tokens_per_verify_step = (verify_steps > 0)
+            .then_some(generated_tokens as f64 / verify_steps as f64);
+        let effective_weight_bandwidth_gb_s = match (verify_steps_per_sec, decode_weight_bytes) {
+            (Some(sps), b) if b > 0 => Some((sps * b as f64) / 1e9),
+            _ => None,
+        };
+        let gpu_utilization_ratio = (wall_s > 0.0 && replay_gpu_ns > 0)
+            .then_some((replay_gpu_ns as f64 / 1e9) / wall_s);
+
+        Self {
+            wall_s,
+            prefill_tokens: after.prefill_tokens.saturating_sub(before.prefill_tokens),
+            generated_tokens,
+            draft_steps,
+            verify_steps,
+            verification_drafts,
+            verification_rounds: after
+                .verification_rounds
+                .saturating_sub(before.verification_rounds),
+            accepted_drafts,
+            draft_rounds: after.draft_rounds.saturating_sub(before.draft_rounds),
+            completed: after.completed.saturating_sub(before.completed),
+            reasoning_budget_cuts: after
+                .reasoning_budget_cuts
+                .saturating_sub(before.reasoning_budget_cuts),
+            failed: after.failed.saturating_sub(before.failed),
+            replay_gpu_ns,
+            reused_tokens: after.reused_tokens.saturating_sub(before.reused_tokens),
+            host_hits: after.host_hits.saturating_sub(before.host_hits),
+            host_reused_tokens: after
+                .host_reused_tokens
+                .saturating_sub(before.host_reused_tokens),
+            decode_weight_bytes,
+            learned_drafter: after.learned_drafter || before.learned_drafter,
+            verify_steps_per_sec,
+            draft_steps_per_sec,
+            mtp_acceptance_rate,
+            tokens_per_verify_step,
+            effective_weight_bandwidth_gb_s,
+            gpu_utilization_ratio,
+        }
+    }
+}
+
+/// Server model metadata from `/v1/models`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub root: Option<String>,
+    pub max_model_len: Option<usize>,
+    pub allow_logprobs: bool,
+    pub max_top_logprobs: Option<usize>,
+    pub max_concurrency: Option<usize>,
+    pub prefill_chunk_size: Option<usize>,
+    pub default_max_tokens: Option<usize>,
+    pub thinking_token_budget: Option<u32>,
+    pub input_modalities: Vec<String>,
+    pub vocab_size: Option<usize>,
+}
+
+impl ModelInfo {
+    pub fn supports_vision(&self) -> bool {
+        self.input_modalities.iter().any(|m| m == "image")
+    }
+}
+
+/// How an endpoint was discovered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoverySource {
+    Mdns,
+    LocalProc,
+    Orbit,
+    Manual,
+    PortProbe,
+}
+
+/// mDNS `_ai-gateway._tcp.local.` advertisement record (PR #657).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct MdnsAdvertisement {
+    pub instance_name: String,
+    pub srv_target: String,
+    pub addresses: Vec<String>,
+    pub port: u16,
+    pub product: Option<String>,
+    pub path: String,
+    pub tls: bool,
+    pub auth_required: bool,
+    pub protocols: Vec<String>,
+    pub run_id: Option<String>,
+}
+
+/// One GPU reported by either local NVML or an Orbit node agent.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GpuTelemetry {
+    pub host: String,
+    pub index: u32,
+    pub uuid: String,
+    pub name: String,
+    pub revision: String,
+    pub memory_total_bytes: u64,
+    pub memory_free_bytes: u64,
+    pub utilization_pct: Option<u32>,
+    pub memory_utilization_pct: Option<u32>,
+    pub temperature_c: Option<u32>,
+    pub clock_mhz: Option<u32>,
+    pub max_clock_mhz: Option<u32>,
+    pub power_watts: Option<f64>,
+    pub throttle_reasons: Vec<String>,
+    /// Whether this GPU is actively owned by the target Flare instance / Orbit group.
+    pub used_by_flare: bool,
+    pub orbit_group: Option<String>,
+    pub orbit_rank: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HostTopology {
+    pub host: String,
+    pub address: Option<String>,
+    pub source: String,
+    pub reachable: bool,
+    pub error: Option<String>,
+    pub gpus: Vec<GpuTelemetry>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ClusterTopology {
+    pub mode: String, // "orbit", "local-nvml", "remote-http-only"
+    pub cluster_name: Option<String>,
+    pub group_name: Option<String>,
+    pub group_id: Option<String>,
+    pub hosts: Vec<HostTopology>,
+}
+
+impl ClusterTopology {
+    pub fn active_flare_gpus(&self) -> Vec<&GpuTelemetry> {
+        self.hosts
+            .iter()
+            .flat_map(|h| h.gpus.iter())
+            .filter(|g| g.used_by_flare)
+            .collect()
+    }
+
+    #[allow(dead_code)]
+    pub fn any_throttled(&self) -> bool {
+        self.active_flare_gpus()
+            .iter()
+            .any(|g| !g.throttle_reasons.is_empty())
+    }
+}
+
+/// Telemetry summary aggregated over the duration of a test run.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TelemetrySummary {
+    pub samples: usize,
+    pub any_throttled: bool,
+    pub throttle_events: Vec<String>,
+    pub per_gpu: Vec<GpuRunAggregate>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GpuRunAggregate {
+    pub host: String,
+    pub index: u32,
+    pub uuid: String,
+    pub name: String,
+    pub revision: String,
+    pub used_by_flare: bool,
+    pub avg_util_pct: Option<f64>,
+    pub peak_temp_c: Option<u32>,
+    pub min_clock_mhz: Option<u32>,
+    pub avg_clock_mhz: Option<f64>,
+    pub avg_power_w: Option<f64>,
+    pub peak_power_w: Option<f64>,
+    pub throttle_reasons_seen: Vec<String>,
+}
+
+/// Discovered Flare server endpoint.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DiscoveredInstance {
+    pub base_url: String,
+    pub sources: Vec<DiscoverySource>,
+    pub healthy: bool,
+    pub auth_required: bool,
+    pub local_pid: Option<u32>,
+    pub local_cmdline: Option<String>,
+    pub local_cuda_visible_devices: Option<String>,
+    #[serde(default)]
+    pub ssh_target: Option<String>,
+    pub mdns: Option<MdnsAdvertisement>,
+    pub model: Option<ModelInfo>,
+    pub initial_metrics: Option<HeliosMetrics>,
+    pub topology: ClusterTopology,
+}
+
+impl DiscoveredInstance {
+    pub fn display_label(&self) -> String {
+        let model_name = self
+            .model
+            .as_ref()
+            .map(|m| m.id.as_str())
+            .unwrap_or("<unknown model>");
+        let tag = self
+            .mdns
+            .as_ref()
+            .and_then(|m| m.run_id.as_deref())
+            .map(|id| format!(" id:{}", &id[..id.len().min(8)]))
+            .unwrap_or_default();
+        format!("{} — {}{}", self.base_url, model_name, tag)
+    }
+}
+
+/// Distribution summary with both classic summary stats and tail percentiles.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SummaryStats {
+    pub count: usize,
+    pub min: f64,
+    pub mean: f64,
+    pub stddev: f64,
+    pub p50: f64,
+    pub p75: f64,
+    pub p95: f64,
+    pub p99: f64,
+    pub max: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HygieneReport {
+    pub replacement_char_count: usize,
+    pub degenerate_repetition: bool,
+    pub leaked_special_tokens: Vec<String>,
+    pub empty_output: bool,
+    pub notes: Vec<String>,
+}
+
+impl HygieneReport {
+    pub fn is_clean(&self) -> bool {
+        self.replacement_char_count == 0
+            && !self.degenerate_repetition
+            && self.leaked_special_tokens.is_empty()
+            && !self.empty_output
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiProtocol {
+    Completions,
+    ChatCompletions,
+    AnthropicMessages,
+    Responses,
+}
+
+impl ApiProtocol {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Completions => "/v1/completions",
+            Self::ChatCompletions => "/v1/chat/completions",
+            Self::AnthropicMessages => "/v1/messages",
+            Self::Responses => "/v1/responses",
+        }
+    }
+}
+
+/// Per-request timing, token accounting, and hygiene output.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RequestObservation {
+    pub protocol: Option<ApiProtocol>,
+    pub streamed: bool,
+    pub http_status: u16,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub reasoning_tokens_est: usize,
+    pub answer_tokens_est: usize,
+    pub ttft_ms: Option<f64>,
+    pub ttfa_ms: Option<f64>,
+    pub total_ms: f64,
+    pub decode_tok_s: Option<f64>,
+    #[serde(default)]
+    pub answer_decode_tok_s: Option<f64>,
+    #[serde(default)]
+    pub peak_1s_tok_s: Option<f64>,
+    #[serde(default)]
+    pub answer_peak_1s_tok_s: Option<f64>,
+    #[serde(default)]
+    pub peak_3s_tok_s: Option<f64>,
+    #[serde(skip)]
+    pub token_instants: Vec<std::time::Instant>,
+    #[serde(skip)]
+    pub reasoning_instants: Vec<std::time::Instant>,
+    #[serde(skip)]
+    pub answer_instants: Vec<std::time::Instant>,
+    pub itl_ms: Vec<f64>,
+    pub itl_stats: Option<SummaryStats>,
+    pub finish_reason: Option<String>,
+    pub response_id: Option<String>,
+    pub malformed_sse_chunks: usize,
+    pub hygiene: HygieneReport,
+    pub text_preview: String,
+    pub full_text: String,
+    pub reasoning_text: String,
+    pub tool_calls_seen: usize,
+    pub top_logprobs_sample: Vec<(String, f64)>,
+}
+
+/// One smoke check result.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SmokeCheckResult {
+    pub name: String,
+    pub protocol: Option<ApiProtocol>,
+    pub passed: bool,
+    pub skipped: bool,
+    pub soft_warning: bool,
+    pub latency_ms: f64,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SmokeSuiteResult {
+    pub checks: Vec<SmokeCheckResult>,
+    pub metrics_delta: Option<HeliosMetricsDelta>,
+}
+
+/// One cold-prefill test point.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PrefillPointResult {
+    pub label: String,
+    pub category: String, // "power_of_2", "boundary", "random"
+    pub target_tokens: usize,
+    pub actual_prompt_tokens: Option<u64>,
+    #[serde(default)]
+    pub actual_prefilled_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub ttft_ms: Option<f64>,
+    pub prefill_tok_s: Option<f64>,
+    pub decode_tok_s: Option<f64>,
+    pub decode_steps_per_sec: Option<f64>,
+    pub reused_tokens_delta: u64,
+    pub host_reused_tokens_delta: u64,
+    pub verified_cold: bool,
+    pub needle_expected: String,
+    pub needle_matched: bool,
+    pub hygiene_clean: bool,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PrefixCacheCheckResult {
+    pub label: String,
+    pub cold_ttft_ms: Option<f64>,
+    pub warm_ttft_ms: Option<f64>,
+    pub speedup_x: Option<f64>,
+    pub warm_reused_tokens: u64,
+    pub branch_turn_ok: bool,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeepContextDecodePoint {
+    pub context_tokens_target: usize,
+    pub actual_prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub ttft_ms: Option<f64>,
+    pub decode_tok_s: Option<f64>,
+    pub verify_steps_per_sec: Option<f64>,
+    pub mtp_acceptance_rate: Option<f64>,
+    pub tokens_per_verify_step: Option<f64>,
+    pub itl_stats: Option<SummaryStats>,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PrefillSuiteResult {
+    pub points: Vec<PrefillPointResult>,
+    pub prefix_cache_check: Option<PrefixCacheCheckResult>,
+    pub deep_context_decode: Vec<DeepContextDecodePoint>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecodeDomain {
+    Prose,
+    Stem,
+    Business,
+    Coding,
+}
+
+impl DecodeDomain {
+    pub const ALL: [DecodeDomain; 4] = [
+        DecodeDomain::Prose,
+        DecodeDomain::Stem,
+        DecodeDomain::Business,
+        DecodeDomain::Coding,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Prose => "Prose",
+            Self::Stem => "STEM",
+            Self::Business => "Business",
+            Self::Coding => "Coding",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DecodeCellResult {
+    pub domain: DecodeDomain,
+    pub concurrency: usize,
+    pub target_decode_tokens: usize,
+    pub wall_s: f64,
+    #[serde(default)]
+    pub decode_window_s: f64,
+    #[serde(default)]
+    pub overlap_window_s: Option<f64>,
+    pub requests_ok: usize,
+    pub requests_failed: usize,
+    pub early_stops: usize,
+    pub total_completion_tokens: u64,
+    #[serde(default)]
+    pub total_reasoning_chunks: usize,
+    #[serde(default)]
+    pub total_answer_chunks: usize,
+    #[serde(default)]
+    pub answer_share_pct: Option<f64>,
+    pub aggregate_tok_s: f64,
+    #[serde(default)]
+    pub overlap_agg_tok_s: Option<f64>,
+    #[serde(default)]
+    pub sustained_agg_tok_s: Option<f64>,
+    #[serde(default)]
+    pub peak_1s_agg_tok_s: Option<f64>,
+    #[serde(default)]
+    pub peak_3s_agg_tok_s: Option<f64>,
+    #[serde(default)]
+    pub answer_agg_tok_s: Option<f64>,
+    #[serde(default)]
+    pub answer_overlap_agg_tok_s: Option<f64>,
+    #[serde(default)]
+    pub answer_peak_1s_agg_tok_s: Option<f64>,
+    #[serde(default)]
+    pub peak_1s_req_tok_s: SummaryStats,
+    pub ttft_ms: SummaryStats,
+    pub ttfa_ms: SummaryStats,
+    pub itl_ms: SummaryStats,
+    pub request_decode_tok_s: SummaryStats,
+    pub verify_steps_per_sec: Option<f64>,
+    #[serde(default)]
+    pub peak_1s_verify_steps_per_sec: Option<f64>,
+    pub draft_steps_per_sec: Option<f64>,
+    pub mtp_acceptance_rate: Option<f64>,
+    pub tokens_per_verify_step: Option<f64>,
+    pub effective_weight_bandwidth_gb_s: Option<f64>,
+    pub hygiene_issues: usize,
+    #[serde(default)]
+    pub error_samples: Vec<String>,
+    pub metrics_delta: Option<HeliosMetricsDelta>,
+}
+
+impl DecodeCellResult {
+    /// Returns aggregate decode tok/s for the requested windowing mode, falling back cleanly
+    /// for older JSON reports or non-overlapping/serialized batches.
+    pub fn agg_for_mode(&self, mode: crate::cli::AggMode) -> f64 {
+        match mode {
+            crate::cli::AggMode::Overlap => self
+                .overlap_agg_tok_s
+                .or(self.sustained_agg_tok_s)
+                .unwrap_or(self.aggregate_tok_s),
+            crate::cli::AggMode::Sustained => {
+                self.sustained_agg_tok_s.unwrap_or(self.aggregate_tok_s)
+            }
+        }
+    }
+
+    /// Returns content-only (answer) aggregate decode tok/s for the requested windowing mode.
+    pub fn answer_agg_for_mode(&self, mode: crate::cli::AggMode) -> Option<f64> {
+        match mode {
+            crate::cli::AggMode::Overlap => self.answer_overlap_agg_tok_s.or(self.answer_agg_tok_s),
+            crate::cli::AggMode::Sustained => self.answer_agg_tok_s,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DecodeSuiteResult {
+    pub cells: Vec<DecodeCellResult>,
+}
+
+/// One deterministic event in a replayable mixed-traffic JSONL trace.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MixedTraceEvent {
+    pub event_id: u64,
+    pub session_id: String,
+    pub turn_index: usize,
+    pub arrival_offset_ms: u64,
+    pub kind: String, // "cold_prefill", "warm_chat", "coding_decode", "prose_decode", "tool_turn"
+    pub protocol: ApiProtocol,
+    pub max_tokens: usize,
+    pub prompt_seed: u64,
+    pub target_context_tokens: usize,
+    pub messages: Vec<TraceMessage>,
+    pub needle_expected: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TraceMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct MixedSuiteResult {
+    pub concurrency: usize,
+    pub trace_events_total: usize,
+    pub trace_sha256: String,
+    pub trace_path_used: Option<String>,
+    pub wall_s: f64,
+    pub requests_ok: usize,
+    pub requests_failed: usize,
+    pub http_429_5xx: usize,
+    pub malformed_sse_chunks: usize,
+    pub hygiene_issues: usize,
+    pub needle_checks_total: usize,
+    pub needle_checks_passed: usize,
+    pub aggregate_tok_s: f64,
+    #[serde(default)]
+    pub peak_1s_agg_tok_s: Option<f64>,
+    pub ttft_ms: SummaryStats,
+    pub itl_ms: SummaryStats,
+    pub decode_tok_s: SummaryStats,
+    pub verify_steps_per_sec: Option<f64>,
+    #[serde(default)]
+    pub peak_1s_verify_steps_per_sec: Option<f64>,
+    pub mtp_acceptance_rate: Option<f64>,
+    pub peak_active: u64,
+    pub peak_pending: u64,
+    pub min_free_pages: Option<u64>,
+    pub per_kind_itl_max_ms: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub error_samples: Vec<String>,
+    pub metrics_delta: Option<HeliosMetricsDelta>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Provenance {
+    pub schema_version: u32,
+    pub astrolabe_version: String,
+    pub corpus_version: String,
+    #[serde(default)]
+    pub run_nonce: u64,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub client_hostname: String,
+    pub target_url: String,
+    pub discovery_sources: Vec<DiscoverySource>,
+    pub mdns_run_id: Option<String>,
+    pub model: Option<ModelInfo>,
+    pub topology: ClusterTopology,
+    pub config: RunConfig,
+    pub cancelled_early: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LiveSnapshot {
+    pub live_tok_s: f64,
+    pub live_answer_tok_s: f64,
+    pub live_prefill_tok_s: f64,
+    pub live_steps_s: f64,
+    pub live_mtp_pct: Option<f64>,
+    pub live_tok_per_step: Option<f64>,
+    pub active_requests: u64,
+    pub server_active: u64,
+    pub server_pending: u64,
+    pub kv_used_pct: Option<f64>,
+    pub cell_reasoning_tokens: u64,
+    pub cell_answer_tokens: u64,
+    pub cell_target_tokens: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AstrolabeReport {
+    pub provenance: Provenance,
+    pub warmup_ms: Option<f64>,
+    pub smoke: Option<SmokeSuiteResult>,
+    pub prefill: Option<PrefillSuiteResult>,
+    pub decode: Option<DecodeSuiteResult>,
+    pub mixed: Option<MixedSuiteResult>,
+    pub telemetry: TelemetrySummary,
+}
