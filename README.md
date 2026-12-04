@@ -118,6 +118,7 @@ Standard LLM benchmark scripts often get fooled by silent prefix-cache hits, col
 | :--- | :--- |
 | **`1`–`7`**, **`←`/`→`**, **`Tab`** | Switch between Overview, Smoke, Prefill, Decode, Mixed, Topology, and Compare tabs |
 | **`[`** / **`]`** (or **`↑`/`↓`** on Overview) | Switch between discovered Flare servers (each keeps isolated live stats & results) |
+| **`+`** | Add & save a remote server URL (e.g. `gracie:8000` → `~/.config/astrolabe/servers.txt`) |
 | **`↑`** / **`↓`** (on Smoke / Prefill / Decode) | Scroll tables manually (returns to live auto-tail at the bottom) |
 | **`r`** | Run **all** suites (`Smoke → Prefill → Decode → Mixed`) on the selected server |
 | **`s`** / **`p`** / **`e`** / **`m`** | Run an individual suite: **S**moke, **P**refill, D**e**code, or **M**ixed |
@@ -200,39 +201,40 @@ astrolabe discord baseline.json --agg-mode sustained
 ## 📋 Sample Discord Paste
 
 ```markdown
-## 🧭 Astrolabe · `Inkling-2-Mini`
-> 🖥️ **NVIDIA RTX Spark N1X** `gb10` · ⚡ `48W` avg / `60W` pk · 🌡️ `69°C` · ⏱️ `2340 MHz`
--# ⚙️ `Standard` · 🎲 `42` · 🧠 `auto64` · 📊 `ovl` · 📦 `8192` · 📏 `1024K`
-✅ **Smoke** `15/15`  ·  ⚡ **Prefill** `4,671 t/s`  ·  🚀 **C1** `59.4` (`74.2` pk)  ·  🔥 **C8** `256.2` (`318.4` pk)
+## 🧭 Astrolabe  ·  `Inkling-2-Mini`
+> **NVIDIA RTX Spark N1X** `gb10` — `48W` avg / `60W` pk · `69°C` · `2340 MHz`
+-# `Standard` · seed `42` · think `auto64` · agg `ovl` · chunk `8192` · ctx `1024K`
+
+**Smoke** `15/15 ✓`  ·  **Prefill** `4,671 t/s`  ·  **C1** `59.4` *(74.2 pk)*  ·  **C8** `256.2` *(318.4 pk)*
 ```text
-▸ PREFILL · 2^n cold
-───────────────────────────────────────────
-Len      TTFT       t/s  Scale   Ndl
-512     128ms    4,218  █████░  ✓
-1K      234ms    4,496  ██████  ✓
-2K      448ms    4,634  ██████  ✓
-4K      882ms    4,671★ ██████  ✓
-8K      1.78s    4,602  ██████  ✓
-16K     3.78s    4,342  ██████  ✓
-32K     8.12s    4,040  █████░  ✓
-64K     18.4s    3,561  █████░  ✓
-128K    44.8s    2,926  ████░░  ✓
-Warm: 6.42x (8,192 reused, branch ✓)
+PREFILL · 2^n cold
+────────────────────────────────────────────
+Len      TTFT       t/s   Rel     Ndl
+512     128ms     4,218  ━━━━━─   ✓
+1K      234ms     4,496  ━━━━━━   ✓
+2K      448ms     4,634  ━━━━━━   ✓
+4K      882ms     4,671★ ━━━━━━   ✓
+8K      1.78s     4,602  ━━━━━━   ✓
+16K     3.78s     4,342  ━━━━━─   ✓
+32K     8.12s     4,040  ━━━━━─   ✓
+64K     18.4s     3,561  ━━━━──   ✓
+128K    44.8s     2,926  ━━━───   ✓
+Warm prefix: 6.42× (8,192 tok · branch ✓)
 
-▸ DECODE C1 · all domains
-───────────────────────────────────────────
-Domain    Tok/s  1s-Pk  Stp/s  MTP    ITL
-Prose      51.4   59.1   21.8  48%  134ms
-STEM       56.8   68.4   18.4  62%  121ms
-Business   53.2   63.0   19.2  55%  129ms
-Coding  ★  59.4   74.2   18.9  68%  112ms
+DECODE · C1 (all domains)
+────────────────────────────────────────────
+Domain     Tok/s  1s-Pk  Stp/s   MTP    ITL
+Prose       51.4   59.1   21.8   48%  134ms
+STEM        56.8   68.4   18.4   62%  121ms
+Business    53.2   63.0   19.2   55%  129ms
+Coding   ★  59.4   74.2   18.9   68%  112ms
 
-▸ DECODE SCALING · best 1s-pk per C
-───────────────────────────────────────────
-C    Best    Agg /Req 1s-Pk  Stp   ITL  Bar
-C2   Code  106.8 53.4 132.8 15.8 198ms ██░░░
-C4   Code  178.4 44.6 219.6 12.1 342ms ███░░
-C8★  Code  256.2 32.0 318.4  9.8 540ms █████
+DECODE · Scaling (best 1s-pk per C)
+────────────────────────────────────────────
+C    Best    Agg /Req 1s-Pk  Stp   ITL  Rel
+C2   Code  106.8 53.4 132.8 15.8 198ms ━━───
+C4   Code  178.4 44.6 219.6 12.1 342ms ━━━──
+C8★  Code  256.2 32.0 318.4  9.8 540ms ━━━━━
 ```
 ```
 

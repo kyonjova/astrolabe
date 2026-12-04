@@ -87,6 +87,50 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
     if let Some((ref banner, ref text, scroll)) = app.discord_modal {
         draw_discord_modal(frame, area, banner, text, scroll);
     }
+    if let Some(ref input) = app.add_server_input {
+        draw_add_server_modal(frame, area, input);
+    }
+}
+
+fn draw_add_server_modal(frame: &mut Frame, area: Rect, input: &str) {
+    let w = 64u16.min(area.width.saturating_sub(4));
+    let h = 7u16.min(area.height.saturating_sub(2));
+    let popup = Rect {
+        x: area.x + (area.width.saturating_sub(w)) / 2,
+        y: area.y + (area.height.saturating_sub(h)) / 2,
+        width: w,
+        height: h,
+    };
+    frame.render_widget(Clear, popup);
+    let block = Block::default()
+        .title(Span::styled(
+            " 🧭 Add Flare Server ",
+            Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(ACTIVE_BORDER))
+        .style(Style::default().bg(PANEL_BG));
+    let lines = vec![
+        Line::from(Span::styled(
+            "Enter hostname or URL (e.g. gracie or http://192.168.1.99:8000):",
+            Style::default().fg(MUTED),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("▶ ", Style::default().fg(GOLD).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!("{input}▏"),
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Saved to ~/.config/astrolabe/servers.txt  [Enter] Add  [Esc] Cancel",
+            Style::default().fg(CYAN),
+        )),
+    ];
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
 fn draw_discord_modal(frame: &mut Frame, area: Rect, banner: &str, text: &str, scroll: u16) {
@@ -1958,6 +2002,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
     let keys = Line::from(vec![
         key_hint("1-7/←→", "Tab"),
         key_hint("[/]", "Srv"),
+        key_hint("+", "Add"),
         key_hint("r", "Run"),
         key_hint("s/p/e/m", "Suite"),
         key_hint("k", "Prof"),
@@ -2623,6 +2668,7 @@ mod screenshot_gen {
             decode_scroll: None,
             smoke_scroll: None,
             discord_modal: None,
+            add_server_input: None,
             tick_count: 14,
         }
     }

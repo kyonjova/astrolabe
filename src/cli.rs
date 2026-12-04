@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
     about = "Precision benchmarking, validation, and telemetry observatory for Hyperflare"
 )]
 pub struct Cli {
-    /// Target Flare server URL (e.g. http://127.0.0.1:8000). Auto-discovered if omitted.
+    /// Target Flare server URL(s) (e.g. --url http://gracie:8000). Repeatable; auto-discovered if omitted.
     #[arg(long, global = true)]
-    pub url: Option<String>,
+    pub url: Vec<String>,
 
     /// API key for authenticated Flare endpoints (or set FLARE_API_KEY / OPENAI_API_KEY).
     #[arg(long, global = true)]

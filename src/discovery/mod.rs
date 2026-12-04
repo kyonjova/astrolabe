@@ -21,7 +21,7 @@ use self::orbit::OrbitClient;
 
 #[derive(Clone, Debug, Default)]
 pub struct DiscoveryOptions {
-    pub manual_url: Option<String>,
+    pub manual_urls: Vec<String>,
     pub api_key: Option<String>,
     pub model_override: Option<String>,
     pub orbit_config: Option<std::path::PathBuf>,
@@ -33,21 +33,34 @@ pub struct DiscoveryOptions {
     pub mdns_timeout_ms: u64,
 }
 
-/// 4-layer Hyperflare instance discovery:
+/// 5-layer Hyperflare instance discovery:
 /// 1) mDNS `_ai-gateway._tcp.local.` (PR #657)
 /// 2) Local `/proc` + `/proc/net/tcp{,6}` scan (catches loopback / `--no-advertise`)
 /// 3) Orbit controller (`~/.config/flare/orbit.toml`) multi-host topology & rank-0 hints
-/// 4) Explicit `--url` override or localhost fallback probe (:8000, :8080)
+/// 4) Explicit `--url` flags + saved servers (`~/.config/astrolabe/servers.txt`)
+/// 5) Loopback fallback probes (:8000, :8080, :30000) & concrete `~/.ssh/config` hosts (:8000)
 pub async fn discover_instances(opts: &DiscoveryOptions) -> Vec<DiscoveredInstance> {
     let mut candidates: BTreeMap<String, CandidateBuilder> = BTreeMap::new();
 
-    if let Some(ref url) = opts.manual_url {
+    for url in &opts.manual_urls {
         let norm = normalize_url(url);
-        candidates
-            .entry(norm.clone())
-            .or_insert_with(|| CandidateBuilder::new(norm))
-            .sources
-            .push(DiscoverySource::Manual);
+        if !norm.is_empty() {
+            candidates
+                .entry(norm.clone())
+                .or_insert_with(|| CandidateBuilder::new(norm))
+                .sources
+                .push(DiscoverySource::Manual);
+        }
+    }
+    for url in load_saved_servers() {
+        let norm = normalize_url(&url);
+        if !norm.is_empty() {
+            candidates
+                .entry(norm.clone())
+                .or_insert_with(|| CandidateBuilder::new(norm))
+                .sources
+                .push(DiscoverySource::Manual);
+        }
     }
 
     // Layer 1: mDNS `_ai-gateway._tcp.local.` (runs in blocking thread because mdns-sd is sync)
@@ -110,8 +123,8 @@ pub async fn discover_instances(opts: &DiscoveryOptions) -> Vec<DiscoveredInstan
         None
     };
 
-    // Layer 4: Always include lightweight localhost fallback probes (instant on loopback;
-    // filtered out if nothing responds) so local Flare is never missed when remote mDNS hosts exist.
+    // Layer 5: Lightweight localhost fallback probes + concrete `~/.ssh/config` hosts on :8000
+    // (all probed concurrently and silently filtered out if nothing responds).
     for port in [8000u16, 8080, 30000] {
         let url = format!("http://127.0.0.1:{port}");
         candidates.entry(url.clone()).or_insert_with(|| {
@@ -119,6 +132,16 @@ pub async fn discover_instances(opts: &DiscoveryOptions) -> Vec<DiscoveredInstan
             b.sources.push(DiscoverySource::PortProbe);
             b
         });
+    }
+    if opts.ssh_telemetry {
+        for host in read_ssh_config_hosts() {
+            let url = format!("http://{host}:8000");
+            candidates.entry(url.clone()).or_insert_with(|| {
+                let mut b = CandidateBuilder::new(url);
+                b.sources.push(DiscoverySource::PortProbe);
+                b
+            });
+        }
     }
 
     let hostname = read_hostname();
@@ -323,11 +346,100 @@ impl CandidateBuilder {
 
 pub fn normalize_url(url: &str) -> String {
     let trimmed = url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         trimmed.to_string()
-    } else {
+    } else if trimmed.contains(':') || trimmed.contains('/') {
         format!("http://{trimmed}")
+    } else {
+        // Bare hostname like `gracie` -> default Flare port 8000
+        format!("http://{trimmed}:8000")
     }
+}
+
+pub fn saved_servers_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .map(|h| h.join(".config/astrolabe/servers.txt"))
+}
+
+pub fn load_saved_servers() -> Vec<String> {
+    let Some(path) = saved_servers_path() else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(normalize_url)
+        .filter(|u| !u.is_empty())
+        .collect()
+}
+
+pub fn save_server_url(raw: &str) -> anyhow::Result<String> {
+    let norm = normalize_url(raw);
+    if norm.is_empty() {
+        anyhow::bail!("empty server URL");
+    }
+    let Some(path) = saved_servers_path() else {
+        return Ok(norm);
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut existing = load_saved_servers();
+    if !existing.contains(&norm) {
+        existing.push(norm.clone());
+        let mut body = String::from("# Saved Hyperflare endpoints for Astrolabe (one URL per line)\n");
+        for u in &existing {
+            body.push_str(u);
+            body.push('\n');
+        }
+        std::fs::write(&path, body)?;
+    }
+    Ok(norm)
+}
+
+fn read_ssh_config_hosts() -> Vec<String> {
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(home.join(".ssh/config")) else {
+        return Vec::new();
+    };
+    let mut hosts = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(key) = parts.next() else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case("host") {
+            for alias in parts {
+                if alias.contains('*') || alias.contains('?') || alias.starts_with('!') {
+                    continue;
+                }
+                let lower = alias.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "github.com" | "gitlab.com" | "bitbucket.org" | "localhost" | "127.0.0.1"
+                ) {
+                    continue;
+                }
+                if !hosts.contains(&alias.to_string()) {
+                    hosts.push(alias.to_string());
+                }
+            }
+        }
+    }
+    hosts
 }
 
 pub fn read_hostname() -> String {

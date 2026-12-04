@@ -146,6 +146,7 @@ pub struct AppState {
     pub decode_scroll: Option<usize>,
     pub smoke_scroll: Option<usize>,
     pub discord_modal: Option<(String, String, u16)>,
+    pub add_server_input: Option<String>,
     pub tick_count: u64,
 }
 
@@ -250,6 +251,7 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
         decode_scroll: None,
         smoke_scroll: None,
         discord_modal: None,
+        add_server_input: None,
         tick_count: 0,
     };
     app.push_global_log("Astrolabe observatory initialized. Scanning for Hyperflare endpoints...");
@@ -477,6 +479,43 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                 break Ok(());
             }
 
+            // If the Add Server input modal is open, capture text entry.
+            if let Some(ref mut input) = app.add_server_input {
+                match key.code {
+                    KeyCode::Esc => {
+                        app.add_server_input = None;
+                    }
+                    KeyCode::Backspace => {
+                        input.pop();
+                    }
+                    KeyCode::Enter => {
+                        let raw = input.trim().to_string();
+                        app.add_server_input = None;
+                        if !raw.is_empty() {
+                            match crate::discovery::save_server_url(&raw) {
+                                Ok(norm) => {
+                                    app.global_status = format!("Added {norm} — scanning...");
+                                    app.push_selected_log(format!(
+                                        "Saved server {norm} to ~/.config/astrolabe/servers.txt; rescanning..."
+                                    ));
+                                    spawn_discovery(&cli, tx.clone());
+                                }
+                                Err(e) => {
+                                    app.push_selected_log(format!("Failed to save server: {e}"));
+                                }
+                            }
+                        }
+                    }
+                    KeyCode::Char(ch) => {
+                        if !ch.is_control() && input.len() < 120 {
+                            input.push(ch);
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+
             // If the Discord summary modal is open, handle scrolling & dismissal first.
             if let Some((_, _, ref mut scroll)) = app.discord_modal {
                 match key.code {
@@ -593,6 +632,9 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                     }
                     _ => {}
                 },
+                KeyCode::Char('+') if !app.any_running() => {
+                    app.add_server_input = Some(String::new());
+                }
                 KeyCode::Char('d') if !app.any_running() => {
                     app.global_status = "Rescanning endpoints...".into();
                     app.push_selected_log("Rescanning endpoints (mDNS + local + Orbit)...");
@@ -851,7 +893,7 @@ fn poll_selected_idle(cli: &Cli, app: &AppState, tx: &mpsc::UnboundedSender<BgMe
 
 fn spawn_discovery(cli: &Cli, tx: mpsc::UnboundedSender<BgMessage>) {
     let opts = DiscoveryOptions {
-        manual_url: cli.url.clone(),
+        manual_urls: cli.url.clone(),
         api_key: cli.api_key.clone(),
         model_override: cli.model.clone(),
         orbit_config: cli.orbit_config.clone(),
@@ -860,7 +902,7 @@ fn spawn_discovery(cli: &Cli, tx: mpsc::UnboundedSender<BgMessage>) {
         ssh_host: cli.ssh_host.clone(),
         ssh_user: cli.ssh_user.clone(),
         ssh_telemetry: !cli.no_ssh_telemetry,
-        mdns_timeout_ms: 800,
+        mdns_timeout_ms: 1500,
     };
     tokio::spawn(async move {
         let list = discover_instances(&opts).await;

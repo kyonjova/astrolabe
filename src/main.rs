@@ -82,7 +82,7 @@ async fn main() -> Result<()> {
 
 async fn cmd_discover(cli: &Cli, as_json: bool) -> Result<()> {
     let opts = DiscoveryOptions {
-        manual_url: cli.url.clone(),
+        manual_urls: cli.url.clone(),
         api_key: cli.api_key.clone(),
         model_override: cli.model.clone(),
         orbit_config: cli.orbit_config.clone(),
@@ -91,7 +91,7 @@ async fn cmd_discover(cli: &Cli, as_json: bool) -> Result<()> {
         ssh_host: cli.ssh_host.clone(),
         ssh_user: cli.ssh_user.clone(),
         ssh_telemetry: !cli.no_ssh_telemetry,
-        mdns_timeout_ms: 900,
+        mdns_timeout_ms: 1500,
     };
     let instances = discover_instances(&opts).await;
     if as_json {
@@ -134,7 +134,7 @@ async fn cmd_discover(cli: &Cli, as_json: bool) -> Result<()> {
 
 async fn cmd_run(cli: &Cli, suites: Vec<SuiteKind>) -> Result<()> {
     let opts = DiscoveryOptions {
-        manual_url: cli.url.clone(),
+        manual_urls: cli.url.clone(),
         api_key: cli.api_key.clone(),
         model_override: cli.model.clone(),
         orbit_config: cli.orbit_config.clone(),
@@ -143,7 +143,7 @@ async fn cmd_run(cli: &Cli, suites: Vec<SuiteKind>) -> Result<()> {
         ssh_host: cli.ssh_host.clone(),
         ssh_user: cli.ssh_user.clone(),
         ssh_telemetry: !cli.no_ssh_telemetry,
-        mdns_timeout_ms: 800,
+        mdns_timeout_ms: 1500,
     };
     let instances = discover_instances(&opts).await;
     let Some(inst) = instances.into_iter().next() else {
@@ -549,7 +549,7 @@ mod integration_tests {
     async fn full_end_to_end_pipeline_against_mock_helios() {
         let base_url = spawn_mock_helios().await;
         let opts = DiscoveryOptions {
-            manual_url: Some(base_url.clone()),
+            manual_urls: vec![base_url.clone()],
             mdns_timeout_ms: 50,
             ..Default::default()
         };

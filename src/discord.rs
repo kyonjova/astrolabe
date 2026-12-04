@@ -133,14 +133,14 @@ pub fn format_discord_summary(inp: &DiscordSummaryInput<'_>) -> String {
     clipped
 }
 
-const SECTION_RULE: &str = "───────────────────────────────────────────";
+const SECTION_RULE: &str = "────────────────────────────────────────────";
 
 fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
     let mut out = String::new();
 
-    // Rich Discord header + hardware callout quote + metadata subtext
+    // Editorial header: one signature compass emoji, refined hardware callout, clean metadata subtext
     let hw_tag = summarize_hardware(inp.topology, inp.telemetry);
-    out.push_str(&format!("## 🧭 Astrolabe · `{}`\n", inp.model_id));
+    out.push_str(&format!("## 🧭 Astrolabe  ·  `{}`\n", inp.model_id));
     out.push_str(&format!("> {hw_tag}\n"));
 
     let think_label = if inp.config.no_thinking {
@@ -153,21 +153,21 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         }
     };
     let mut cfg_line = format!(
-        "-# ⚙️ `{:?}` · 🎲 `{}` · 🧠 `{think_label}` · 📊 `{}`",
+        "-# `{:?}` · seed `{}` · think `{think_label}` · agg `{}`",
         inp.config.profile,
         inp.config.seed,
         inp.config.agg_mode.short_label()
     );
     if let Some(cs) = inp.prefill_chunk_size {
-        cfg_line.push_str(&format!(" · 📦 `{cs}`"));
+        cfg_line.push_str(&format!(" · chunk `{cs}`"));
     }
     if let Some(ml) = inp.max_model_len {
-        cfg_line.push_str(&format!(" · 📏 `{}`", fmt_tok_k(ml)));
+        cfg_line.push_str(&format!(" · ctx `{}`", fmt_tok_k(ml)));
     }
     out.push_str(&cfg_line);
     out.push('\n');
 
-    // Trophy headline pills
+    // Refined headline KPI strip
     let mut pills = Vec::new();
     if !inp.smoke_checks.is_empty() {
         let pass = inp
@@ -176,8 +176,8 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
             .filter(|c| c.passed && !c.skipped)
             .count();
         let total = inp.smoke_checks.iter().filter(|c| !c.skipped).count();
-        let icon = if pass == total { "✅" } else { "⚠️" };
-        pills.push(format!("{icon} **Smoke** `{pass}/{total}`"));
+        let mark = if pass == total { "✓" } else { "!" };
+        pills.push(format!("**Smoke** `{pass}/{total} {mark}`"));
     }
     let peak_cold_pt = inp
         .prefill_points
@@ -190,7 +190,7 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         });
     if let Some(pk_pre) = peak_cold_pt.and_then(|p| p.prefill_tok_s) {
         pills.push(format!(
-            "⚡ **Prefill** `{} t/s`",
+            "**Prefill** `{} t/s`",
             fmt_int_commas(pk_pre.round() as u64)
         ));
     }
@@ -205,7 +205,7 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
             .answer_peak_1s_agg_tok_s
             .or(best_c1.peak_1s_agg_tok_s);
         pills.push(format!(
-            "🚀 **C1** `{:.1}` (`{}` pk)",
+            "**C1** `{:.1}` *({} pk)*",
             best_c1.agg_for_mode(agg_mode),
             pk1.map(|v| format!("{v:.1}")).unwrap_or_else(|| "--".into()),
         ));
@@ -220,13 +220,14 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
             .answer_peak_1s_agg_tok_s
             .or(best_agg.peak_1s_agg_tok_s);
         pills.push(format!(
-            "🔥 **C{}** `{:.1}` (`{}` pk)",
+            "**C{}** `{:.1}` *({} pk)*",
             best_agg.concurrency,
             best_agg.agg_for_mode(agg_mode),
             pk1.map(|v| format!("{v:.1}")).unwrap_or_else(|| "--".into()),
         ));
     }
     if !pills.is_empty() {
+        out.push('\n');
         out.push_str(&pills.join("  ·  "));
         out.push('\n');
     }
@@ -237,7 +238,7 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         .filter(|c| !c.skipped && !c.passed)
         .collect();
     if !failed_smokes.is_empty() {
-        out.push_str("❌ **Smoke Fail:** ");
+        out.push_str("**Smoke Fail:** ");
         let names: Vec<String> = failed_smokes
             .iter()
             .map(|c| format!("`{}`", c.name))
@@ -283,10 +284,10 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
             .unwrap_or(0.0);
 
         let prefill_hdr = match (any_hit, added_peak_extra) {
-            (false, false) => "▸ PREFILL · 2^n cold\n",
-            (false, true) => "▸ PREFILL · 2^n cold + peak\n",
-            (true, false) => "▸ PREFILL · 2^n\n",
-            (true, true) => "▸ PREFILL · 2^n + peak\n",
+            (false, false) => "PREFILL · 2^n cold\n",
+            (false, true) => "PREFILL · 2^n cold + peak\n",
+            (true, false) => "PREFILL · 2^n\n",
+            (true, true) => "PREFILL · 2^n + peak\n",
         };
         table.push_str(prefill_hdr);
         table.push_str(SECTION_RULE);
@@ -294,7 +295,7 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         if compact {
             table.push_str("Len      TTFT       t/s  Ndl\n");
         } else {
-            table.push_str("Len      TTFT       t/s  Scale   Ndl\n");
+            table.push_str("Len      TTFT       t/s   Rel     Ndl\n");
         }
         for p in pts {
             let ttft = p
@@ -336,12 +337,12 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
                 ));
             } else {
                 let bar = if p.ok && peak_rate > 0.0 {
-                    spark_bar(rate_val, peak_rate, 6)
+                    hairline_bar(rate_val, peak_rate, 6)
                 } else {
-                    "░░░░░░".into()
+                    "──────".into()
                 };
                 table.push_str(&format!(
-                    "{:<6} {:>6} {:>8}{star} {bar}  {ndl}\n",
+                    "{:<6} {:>6} {:>8}{star}  {bar}   {ndl}\n",
                     lbl,
                     ttft,
                     rate,
@@ -357,10 +358,10 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         if let Some(pc) = inp.prefix_cache {
             let sp = pc
                 .speedup_x
-                .map(|x| format!("{x:.2}x"))
+                .map(|x| format!("{x:.2}×"))
                 .unwrap_or_else(|| "--".into());
             table.push_str(&format!(
-                "Warm: {sp} ({} reused, branch {})\n",
+                "Warm prefix: {sp} ({} tok · branch {})\n",
                 fmt_int_commas(pc.warm_reused_tokens),
                 if pc.branch_turn_ok { "✓" } else { "✗" }
             ));
@@ -371,7 +372,7 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
                 .iter()
                 .map(|d| {
                     format!(
-                        "{}:{}t/s",
+                        "{} {}t/s",
                         fmt_tok_k(d.context_tokens_target),
                         d.decode_tok_s
                             .map(|v| format!("{v:.0}"))
@@ -379,7 +380,7 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
                     )
                 })
                 .collect();
-            table.push_str(&format!("Deep: {}\n", parts.join(" · ")));
+            table.push_str(&format!("Deep ctx: {}\n", parts.join(" · ")));
         }
     }
 
@@ -399,16 +400,16 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
                 .map(|c| cell_peak_1s(c))
                 .reduce(f64::max)
                 .unwrap_or(0.0);
-            table.push_str("▸ DECODE C1 · all domains\n");
+            table.push_str("DECODE · C1 (all domains)\n");
             table.push_str(SECTION_RULE);
             table.push('\n');
-            table.push_str("Domain    Tok/s  1s-Pk  Stp/s  MTP    ITL\n");
+            table.push_str("Domain     Tok/s  1s-Pk  Stp/s   MTP    ITL\n");
             for c in c1_cells {
                 let pk = c.answer_peak_1s_agg_tok_s.or(c.peak_1s_agg_tok_s);
                 let is_best = best_c1_pk > 0.0 && (cell_peak_1s(c) - best_c1_pk).abs() < 0.05;
                 let star = if is_best { "★" } else { " " };
                 table.push_str(&format!(
-                    "{:<8}{star} {:>5.1} {:>6} {:>6} {:>4} {:>6}\n",
+                    "{:<8} {star} {:>5.1} {:>6} {:>6} {:>5} {:>6}\n",
                     c.domain.label(),
                     c.agg_for_mode(agg_mode),
                     pk.map(|v| format!("{v:.1}")).unwrap_or_else(|| "--".into()),
@@ -444,13 +445,13 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
                 .map(|c| cell_peak_1s(c))
                 .reduce(f64::max)
                 .unwrap_or(0.0);
-            table.push_str("▸ DECODE SCALING · best 1s-pk per C\n");
+            table.push_str("DECODE · Scaling (best 1s-pk per C)\n");
             table.push_str(SECTION_RULE);
             table.push('\n');
             if compact {
                 table.push_str("C    Best    Agg /Req 1s-Pk  Stp    ITL\n");
             } else {
-                table.push_str("C    Best    Agg /Req 1s-Pk  Stp   ITL  Bar\n");
+                table.push_str("C    Best    Agg /Req 1s-Pk  Stp   ITL  Rel\n");
             }
             for (conc, c) in by_c {
                 let pk = c.answer_peak_1s_agg_tok_s.or(c.peak_1s_agg_tok_s);
@@ -476,7 +477,7 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
                         fmt_ms_compact(c.itl_ms.max)
                     ));
                 } else {
-                    let bar = spark_bar(cell_peak_1s(c), max_agg_pk, 5);
+                    let bar = hairline_bar(cell_peak_1s(c), max_agg_pk, 5);
                     table.push_str(&format!(
                         "{:<4} {:<5} {:>5.1} {:>4} {:>5} {:>4} {:>5} {bar}\n",
                         c_tag,
@@ -499,11 +500,11 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         if !table.is_empty() {
             table.push('\n');
         }
-        table.push_str(&format!("▸ MIXED TRAFFIC · C{}\n", m.concurrency));
+        table.push_str(&format!("MIXED · C{}\n", m.concurrency));
         table.push_str(SECTION_RULE);
         table.push('\n');
         table.push_str(&format!(
-            "{:.1} t/s ({} 1s-pk) · {} stp/s\nITL p95/max {}/{} · ok {}/{} · #{}\n",
+            "{:.1} t/s ({} pk) · {} stp/s · {}/{} ok\nITL p95/max {} / {} · trace #{}\n",
             m.aggregate_tok_s,
             m.peak_1s_agg_tok_s
                 .map(|v| format!("{v:.1}"))
@@ -511,10 +512,10 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
             m.verify_steps_per_sec
                 .map(|v| format!("{v:.1}"))
                 .unwrap_or_else(|| "--".into()),
-            fmt_ms_compact(m.itl_ms.p95),
-            fmt_ms_compact(m.itl_ms.max),
             m.requests_ok,
             m.requests_ok + m.requests_failed,
+            fmt_ms_compact(m.itl_ms.p95),
+            fmt_ms_compact(m.itl_ms.max),
             &m.trace_sha256[..m.trace_sha256.len().min(8)],
         ));
     }
@@ -530,7 +531,7 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
     out
 }
 
-fn spark_bar(value: f64, peak: f64, width: usize) -> String {
+fn hairline_bar(value: f64, peak: f64, width: usize) -> String {
     if width == 0 {
         return String::new();
     }
@@ -539,10 +540,11 @@ fn spark_bar(value: f64, peak: f64, width: usize) -> String {
     } else {
         0.0
     };
-    let filled = ((ratio * width as f64).round() as usize).clamp(if value > 0.0 { 1 } else { 0 }, width);
+    let filled =
+        ((ratio * width as f64).round() as usize).clamp(if value > 0.0 { 1 } else { 0 }, width);
     let mut s = String::with_capacity(width * 3);
     for i in 0..width {
-        s.push(if i < filled { '█' } else { '░' });
+        s.push(if i < filled { '━' } else { '─' });
     }
     s
 }
@@ -605,12 +607,12 @@ fn summarize_hardware(topo: &ClusterTopology, telemetry: Option<&TelemetrySummar
             String::new()
         };
         format!(
-            "🖥️ **{count_prefix}{}** `{}`{host_suffix}",
+            "**{count_prefix}{}** `{}`{host_suffix}",
             short_gpu_name(&first.name),
             first.revision
         )
     } else {
-        format!("🖥️ **{}**", topo.mode)
+        format!("**{}**", topo.mode)
     };
 
     if let Some(tel) = telemetry
@@ -618,13 +620,13 @@ fn summarize_hardware(topo: &ClusterTopology, telemetry: Option<&TelemetrySummar
     {
         let mut extras = Vec::new();
         if let (Some(avg_w), Some(pk_w)) = (g.avg_power_w, g.peak_power_w) {
-            extras.push(format!("⚡ `{avg_w:.0}W` avg / `{pk_w:.0}W` pk"));
+            extras.push(format!("`{avg_w:.0}W` avg / `{pk_w:.0}W` pk"));
         }
         if let Some(t) = g.peak_temp_c {
-            extras.push(format!("🌡️ `{t}°C`"));
+            extras.push(format!("`{t}°C`"));
         }
         if let Some(clk) = g.avg_clock_mhz {
-            extras.push(format!("⏱️ `{clk:.0} MHz`"));
+            extras.push(format!("`{clk:.0} MHz`"));
         }
         if !tel.throttle_events.is_empty() {
             let has_thermal = tel
@@ -632,13 +634,13 @@ fn summarize_hardware(topo: &ClusterTopology, telemetry: Option<&TelemetrySummar
                 .iter()
                 .any(|e| e.contains("thermal") || e.contains("hw-"));
             extras.push(if has_thermal {
-                "🔥 **THERMAL**".into()
+                "⚠ **THERMAL**".into()
             } else {
-                "⚠️ `pwr-cap`".into()
+                "⚠ `pwr-cap`".into()
             });
         }
         if !extras.is_empty() {
-            return format!("{gpu_desc} · {}", extras.join(" · "));
+            return format!("{gpu_desc} — {}", extras.join(" · "));
         }
     }
 
@@ -846,7 +848,7 @@ mod tests {
             decode_cells: &[],
             mixed: None,
         });
-        assert!(out.contains("⚡ **Prefill** `3,251 t/s`"));
+        assert!(out.contains("**Prefill** `3,251 t/s`"));
         assert!(out.contains("16385"));
         assert!(out.contains("3,251★"));
     }
