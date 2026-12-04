@@ -81,6 +81,7 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
         Tab::Topology => draw_topology(frame, root[2], app),
         Tab::Compare => draw_compare(frame, root[2], app),
         Tab::Tetris => draw_tetris(frame, root[2], app),
+        Tab::Evals => draw_evals(frame, root[2], app),
     }
 
     draw_footer(frame, root[3], app);
@@ -91,6 +92,76 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
     if let Some(ref input) = app.add_server_input {
         draw_add_server_modal(frame, area, input);
     }
+    if let Some(idx) = app.eval_launcher_idx {
+        draw_eval_launcher_modal(frame, area, idx);
+    }
+}
+
+fn draw_eval_launcher_modal(frame: &mut Frame, area: Rect, selected: usize) {
+    let w = 74u16.min(area.width.saturating_sub(4));
+    let h = 13u16.min(area.height.saturating_sub(2));
+    let popup = Rect {
+        x: area.x + (area.width.saturating_sub(w)) / 2,
+        y: area.y + (area.height.saturating_sub(h)) / 2,
+        width: w,
+        height: h,
+    };
+    frame.render_widget(Clear, popup);
+    let block = Block::default()
+        .title(Span::styled(
+            " 🧪 Opt-In Evaluation Profiles (llm-inference-bench) ",
+            Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(ACTIVE_BORDER))
+        .style(Style::default().bg(PANEL_BG));
+
+    let items = [
+        ("1", "Hotel Lights", "100-room RGB cycling lights puzzle (30 runs · expected 48)"),
+        ("2", "Estonia", "700K-char long-context vendor chain v2 (30 runs · Estonia vs Latvia)"),
+        ("3", "Estonia Long", "Estonia packet with high-reasoning-effort wrapper (30 runs)"),
+        ("4", "LAVD", "167-row CSV ticket ledger consistency (10 runs · expected 72, 46.0)"),
+        ("5", "Needle Checksum", "8K REC dataset + submit_context_check tool (500 runs · 3332 vs 3330)"),
+        ("6", "Tool-Eval-Bench", "92 multi-turn Hard Mode tool-calling scenarios (leaderboard settings)"),
+    ];
+    let mut lines = vec![Line::from(Span::styled(
+        "Choose an opt-in eval suite to run on the selected server:",
+        Style::default().fg(MUTED),
+    ))];
+    lines.push(Line::from(""));
+    for (i, (key, name, desc)) in items.iter().enumerate() {
+        let active = i == selected;
+        let prefix = if active { "▶ " } else { "  " };
+        let bg = if active { CARD_BG } else { PANEL_BG };
+        lines.push(
+            Line::from(vec![
+                Span::styled(prefix, Style::default().fg(GOLD).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    format!("[{key}] "),
+                    Style::default().fg(CYAN).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("{name:<16}"),
+                    Style::default()
+                        .fg(if active { GOLD } else { TEXT })
+                        .add_modifier(if active {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                ),
+                Span::styled(*desc, Style::default().fg(MUTED)),
+            ])
+            .style(Style::default().bg(bg)),
+        );
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "  [1-6 / Enter] Launch   [↑/↓] Select   [Esc] Close   (override runs with --eval-runs N)",
+        Style::default().fg(CYAN),
+    )));
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
 fn draw_add_server_modal(frame: &mut Frame, area: Rect, input: &str) {
@@ -403,6 +474,14 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &AppState) {
                     spans.push(Span::styled(
                         if ok { " ✓" } else { " !" },
                         Style::default().fg(if ok { GREEN } else { AMBER }),
+                    ));
+                }
+                Tab::Evals if !view.eval_results.is_empty() || view.tool_eval_result.is_some() => {
+                    let n = view.eval_results.len()
+                        + usize::from(view.tool_eval_result.is_some());
+                    spans.push(Span::styled(
+                        format!(" ({n})"),
+                        Style::default().fg(GREEN),
                     ));
                 }
                 _ => {}
@@ -2253,6 +2332,302 @@ fn draw_tetris(frame: &mut Frame, area: Rect, app: &AppState) {
     );
 }
 
+fn draw_evals(frame: &mut Frame, area: Rect, app: &AppState) {
+    let view = app.current_view();
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(8), // Live cockpit
+            Constraint::Min(10),   // Main eval results + tool-eval
+        ])
+        .split(area);
+
+    draw_live_cockpit(frame, chunks[0], app, false);
+
+    if view.eval_results.is_empty() && view.tool_eval_result.is_none() {
+        let lines = vec![
+            Line::from(""),
+            Line::from(Span::styled(
+                "No opt-in eval profiles run on this server yet.",
+                Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("Press ", Style::default().fg(MUTED)),
+                Span::styled("v", Style::default().fg(CYAN).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " to open the Eval Launcher (Hotel Lights · Estonia · Estonia Long · LAVD · Needle Checksum · Tool-Eval-Bench).",
+                    Style::default().fg(TEXT),
+                ),
+            ]),
+            Line::from(""),
+            Line::from(Span::styled(
+                "CLI examples:",
+                Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(Span::styled(
+                "  astrolabe run --suites hotel,lavd --eval-runs 10",
+                Style::default().fg(CYAN),
+            )),
+            Line::from(Span::styled(
+                "  astrolabe run --suites estonia,needle-checksum",
+                Style::default().fg(CYAN),
+            )),
+            Line::from(Span::styled(
+                "  astrolabe run --suites tool-eval --tool-eval-parallel 4",
+                Style::default().fg(CYAN),
+            )),
+        ];
+        frame.render_widget(
+            Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .block(panel_block("Opt-In Evals (llm-inference-bench)")),
+            chunks[1],
+        );
+        return;
+    }
+
+    let body = if view.tool_eval_result.is_some() && !view.eval_results.is_empty() {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
+            .split(chunks[1])
+    } else {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(100)])
+            .split(chunks[1])
+    };
+
+    let mut next_slot = 0usize;
+
+    if !view.eval_results.is_empty() {
+        let slot = body[next_slot];
+        next_slot += 1;
+        let eval_cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
+            .split(slot);
+
+        let header = Row::new([
+            "Profile", "Pass", "95% CI", "C", "Tok p50/p95", "Agg t/s", "Breakdown",
+        ])
+        .style(Style::default().fg(GOLD).add_modifier(Modifier::BOLD));
+
+        let rows: Vec<Row> = view
+            .eval_results
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let ci = e
+                    .wilson_ci_95
+                    .map(|(lo, hi)| format!("{lo:.0}–{hi:.0}%"))
+                    .unwrap_or_else(|| "--".into());
+                let breakdown = e
+                    .label_counts
+                    .iter()
+                    .map(|(k, v)| format!("{k}:{v}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let pass_col = if e.pass_rate_pct >= 90.0 {
+                    GREEN
+                } else if e.pass_rate_pct >= 60.0 {
+                    AMBER
+                } else {
+                    RED
+                };
+                Row::new(vec![
+                    Cell::from(e.profile_id.clone()).style(Style::default().fg(CYAN)),
+                    Cell::from(format!(
+                        "{}/{} ({:.1}%)",
+                        e.correct_count, e.completed_runs, e.pass_rate_pct
+                    ))
+                    .style(Style::default().fg(pass_col).add_modifier(Modifier::BOLD)),
+                    Cell::from(ci).style(Style::default().fg(MUTED)),
+                    Cell::from(format!("C{}", e.concurrency)),
+                    Cell::from(format!(
+                        "{:.0}/{:.0}",
+                        e.completion_tokens.p50, e.completion_tokens.p95
+                    )),
+                    Cell::from(format!("{:.1}", e.aggregate_tok_s)).style(Style::default().fg(GOLD)),
+                    Cell::from(breakdown).style(Style::default().fg(TEXT)),
+                ])
+                .style(Style::default().bg(if i % 2 == 1 { ROW_ALT } else { PANEL_BG }))
+            })
+            .collect();
+
+        let tbl = Table::new(
+            rows,
+            [
+                Constraint::Length(16),
+                Constraint::Length(15),
+                Constraint::Length(10),
+                Constraint::Length(4),
+                Constraint::Length(12),
+                Constraint::Length(8),
+                Constraint::Min(14),
+            ],
+        )
+        .header(header)
+        .block(panel_block("Consistency & Reasoning Profiles [v:Launch]"));
+        frame.render_widget(tbl, eval_cols[0]);
+
+        // Right pane: sample outcomes from most recent eval profile
+        let mut sample_lines = Vec::new();
+        if let Some(last) = view.eval_results.last() {
+            sample_lines.push(Line::from(vec![
+                Span::styled(
+                    format!("{} ", last.label),
+                    Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("(expected: {})", last.expected_summary),
+                    Style::default().fg(MUTED),
+                ),
+            ]));
+            for s in last.sample_runs.iter().take(12) {
+                let col = if s.correct { GREEN } else { AMBER };
+                sample_lines.push(Line::from(vec![
+                    Span::styled(format!("#{:<3} ", s.run_index), Style::default().fg(MUTED)),
+                    Span::styled(
+                        format!("{:<10} ", s.score_label.to_uppercase()),
+                        Style::default().fg(col).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!("{} ", truncate_str(&s.parsed_answer, 20)),
+                        Style::default().fg(TEXT),
+                    ),
+                    Span::styled(
+                        format!("({}t)", s.completion_tokens),
+                        Style::default().fg(MUTED),
+                    ),
+                ]));
+            }
+        }
+        frame.render_widget(
+            Paragraph::new(sample_lines)
+                .wrap(Wrap { trim: true })
+                .block(panel_block("Recent Eval Samples")),
+            eval_cols[1],
+        );
+    }
+
+    if let Some(ref te) = view.tool_eval_result {
+        let slot = body[next_slot.min(body.len() - 1)];
+        let te_cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(42), Constraint::Percentage(58)])
+            .split(slot);
+
+        let mut summary_lines = Vec::new();
+        if te.ok {
+            let sc = te
+                .final_score
+                .map(|v| format!("{v:.0}/100"))
+                .unwrap_or_else(|| "--".into());
+            summary_lines.push(kv_line(
+                "Final Score",
+                &format!("{sc} {}", te.rating.as_deref().unwrap_or("")),
+                GOLD,
+            ));
+            summary_lines.push(kv_line(
+                "Scenarios",
+                &format!(
+                    "{}/{} pass · {} partial · {} fail",
+                    te.pass_count, te.graded_count, te.partial_count, te.fail_count
+                ),
+                GREEN,
+            ));
+            summary_lines.push(kv_line(
+                "Deploy / Resp",
+                &format!(
+                    "{} / {}  (safety warnings: {})",
+                    te.deployability
+                        .map(|v| format!("{v:.0}"))
+                        .unwrap_or_else(|| "--".into()),
+                    te.responsiveness
+                        .map(|v| format!("{v:.0}"))
+                        .unwrap_or_else(|| "--".into()),
+                    te.safety_warnings.len()
+                ),
+                if te.safety_warnings.is_empty() {
+                    CYAN
+                } else {
+                    AMBER
+                },
+            ));
+            summary_lines.push(kv_line(
+                "Duration / Parallel",
+                &format!(
+                    "{:.1}s · parallel={} · hardmode={}",
+                    te.wall_s, te.parallel, te.hardmode
+                ),
+                TEXT,
+            ));
+            if let Some(ref dir) = te.artifacts_dir {
+                summary_lines.push(kv_line("Artifacts", dir, MUTED));
+            }
+            for w in te.safety_warnings.iter().take(4) {
+                summary_lines.push(Line::from(Span::styled(
+                    format!("⚠ {}", truncate_str(w, 60)),
+                    Style::default().fg(AMBER),
+                )));
+            }
+        } else {
+            summary_lines.push(kv_line("Status", &te.status, RED));
+            summary_lines.push(Line::from(Span::styled(
+                te.error.as_deref().unwrap_or("tool-eval-bench failed"),
+                Style::default().fg(RED),
+            )));
+        }
+        frame.render_widget(
+            Paragraph::new(summary_lines)
+                .wrap(Wrap { trim: true })
+                .block(panel_block("Tool-Eval-Bench Scorecard")),
+            te_cols[0],
+        );
+
+        let cat_header = Row::new(["Cat", "Category", "Pts", "Score", "P/Pt/F"])
+            .style(Style::default().fg(GOLD).add_modifier(Modifier::BOLD));
+        let cat_rows: Vec<Row> = te
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let col = if c.percent >= 90.0 {
+                    GREEN
+                } else if c.percent >= 70.0 {
+                    AMBER
+                } else {
+                    RED
+                };
+                Row::new(vec![
+                    Cell::from(c.category.clone()).style(Style::default().fg(CYAN)),
+                    Cell::from(c.label.clone()).style(Style::default().fg(TEXT)),
+                    Cell::from(format!("{}/{}", c.earned, c.max)),
+                    Cell::from(format!("{:.0}%", c.percent)).style(Style::default().fg(col)),
+                    Cell::from(format!("{}/{}/{}", c.pass_count, c.partial_count, c.fail_count))
+                        .style(Style::default().fg(MUTED)),
+                ])
+                .style(Style::default().bg(if i % 2 == 1 { ROW_ALT } else { PANEL_BG }))
+            })
+            .collect();
+        let cat_tbl = Table::new(
+            cat_rows,
+            [
+                Constraint::Length(4),
+                Constraint::Min(18),
+                Constraint::Length(7),
+                Constraint::Length(6),
+                Constraint::Length(8),
+            ],
+        )
+        .header(cat_header)
+        .block(panel_block("Tool-Eval Categories"));
+        frame.render_widget(cat_tbl, te_cols[1]);
+    }
+}
+
 fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
     let has_tetris_html = app
         .current_view()
@@ -2260,11 +2635,12 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
         .as_ref()
         .is_some_and(|t| t.saved_html_path.is_some());
     let mut spans = vec![
-        key_hint("1-8/←→", "Tab"),
+        key_hint("1-9/←→", "Tab"),
         key_hint("[/]", "Srv"),
         key_hint("+", "Add"),
         key_hint("r", "Run"),
         key_hint("s/p/e/m/g", "Suite"),
+        key_hint("v", "Evals"),
         key_hint("k", "Prof"),
         key_hint("t", "Think"),
         key_hint("a", match app.run_config.agg_mode {
@@ -2296,6 +2672,18 @@ fn table_scroll_state(len: usize, manual: Option<usize>) -> TableState {
         st.select(Some(idx));
     }
     st
+}
+
+fn truncate_str(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else if max_chars > 1 {
+        let mut out: String = s.chars().take(max_chars - 1).collect();
+        out.push('…');
+        out
+    } else {
+        s.chars().take(max_chars).collect()
+    }
 }
 
 fn panel_block(title: &str) -> Block<'static> {
@@ -2855,6 +3243,8 @@ mod screenshot_gen {
             decode_tps_history: vec![51, 85, 133, 188, 57, 98, 162, 235, 59, 107, 178, 256],
             mixed_result: None,
             tetris_result: None,
+            eval_results: Vec::new(),
+            tool_eval_result: None,
             live_topology: Some(local_topo),
             live_metrics: inst0.initial_metrics.clone(),
             last_report: None,
@@ -2929,6 +3319,7 @@ mod screenshot_gen {
                 save_trace: None,
                 replay_trace: None,
                 json_out: None,
+                eval: Default::default(),
             },
             running_url: Some("http://127.0.0.1:8000".into()),
             global_status: "Ready".into(),
@@ -2941,6 +3332,7 @@ mod screenshot_gen {
             smoke_scroll: None,
             discord_modal: None,
             add_server_input: None,
+            eval_launcher_idx: None,
             update_available: None,
             updating: false,
             tick_count: 14,

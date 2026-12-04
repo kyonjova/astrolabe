@@ -116,12 +116,13 @@ Standard LLM benchmark scripts often get fooled by silent prefix-cache hits, col
 
 | Key | Action |
 | :--- | :--- |
-| **`1`–`8`**, **`←`/`→`**, **`Tab`** | Switch between Overview, Smoke, Prefill, Decode, Mixed, Topology, Compare, and Tetris tabs |
+| **`1`–`9`**, **`←`/`→`**, **`Tab`** | Switch between Overview, Smoke, Prefill, Decode, Mixed, Topology, Compare, Tetris, and Evals tabs |
 | **`[`** / **`]`** (or **`↑`/`↓`** on Overview) | Switch between discovered Flare servers (each keeps isolated live stats & results) |
 | **`+`** | Add & save a remote server URL (e.g. `gracie:8000` → `~/.config/astrolabe/servers.txt`) |
 | **`↑`** / **`↓`** (on Smoke / Prefill / Decode) | Scroll tables manually (returns to live auto-tail at the bottom) |
 | **`r`** | Run **all** suites (`Smoke → Prefill → Decode → Mixed`) on the selected server |
 | **`s`** / **`p`** / **`e`** / **`m`** / **`g`** | Run an individual suite: **S**moke, **P**refill, D**e**code, **M**ixed, or **g** (unbounded **Tetris**) |
+| **`v`** | Open the opt-in **Evals Launcher** (`hotel`, `estonia`, `estonia-long`, `lavd`, `needle-checksum`, `tool-eval-bench`) |
 | **`o`** | Open the generated Tetris HTML5 game straight in your browser |
 | **`k`** | Cycle benchmark profile (`Quick` → `C1` → `Standard` → `Full`) |
 | **`t`** | Cycle thinking mode (`auto64` → `uncap` → `no-think`) |
@@ -191,9 +192,29 @@ astrolabe discord baseline.json --agg-mode sustained
 # 8. Run the unbounded one-shot Tetris visuals + Web Audio benchmark (saves playable HTML)
 astrolabe run --suites tetris
 
-# 9. Self-update to the latest GitHub Release
+# 9. Run opt-in consistency, reasoning, and tool-calling eval profiles (never part of default run)
+astrolabe run --suites hotel,lavd --eval-runs 10
+astrolabe run --suites estonia,estonia-long,needle-checksum
+astrolabe run --suites tool-eval --tool-eval-parallel 4
+
+# 10. Self-update to the latest GitHub Release
 astrolabe update
 ```
+
+### Opt-In Evaluation Profiles (from `local-inference-lab/llm-inference-bench`)
+
+None of these run under default `--suites all`; invoke them explicitly via `--suites` or press **`v`** in the TUI:
+
+| Suite (`--suites`) | Aliases | Default Runs / C | What It Tests |
+| :--- | :--- | :---: | :--- |
+| **`hotel`** | `hotel-lights`, `lights` | `30` @ `C30` | 100-room RGB cycling lights + cat puzzle (strict numeric scorer, expected `48`, unbounded). |
+| **`estonia`** | `estonia-v2` | `30` @ `C30` | ~700K-char long-context vendor-chain task with 1-tok prefix-cache scout (`Estonia` vs `Latvia` decoy / `not_stated` / `truncated`). |
+| **`estonia-long`** | — | `30` @ `C30` | Same embedded Estonia packet wrapped with high-reasoning-effort instructions. |
+| **`lavd`** | `lavd-test`, `ledger-lavd` | `10` @ `C10` | 167-row CSV ticket ledger consistency & AM/PM fix test (`72, 46.0` ± `4`, unbounded). |
+| **`needle-checksum`** | `needle`, `checksum` | `500` @ `C8` | 8K-token synthetic `REC` dataset hiding `ALPHA`/`BETA`/`GAMMA` submitted via `submit_context_check` tool call (`3332` vs `3330` near-miss numerical canary). |
+| **`tool-eval`** | `tool-eval-bench` | 92 scenarios @ `P4` | Runs `SeraphimSerapis/tool-eval-bench` (pinned commit, Hard Mode leaderboard settings, auto-cached venv) and parses score, rating, categories, Hard Mode capabilities & safety warnings. |
+
+Override any profile's run count, concurrency, or cap with `--eval-runs N`, `--eval-concurrency C`, and `--eval-max-tokens M` (or `--tool-eval-parallel`, `--tool-eval-args`, `--tool-eval-bin`).
 
 ### Profiles
 

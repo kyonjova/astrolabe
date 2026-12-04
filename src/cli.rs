@@ -105,6 +105,46 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub replay_trace: Option<PathBuf>,
 
+    /// Override measured run count for opt-in eval profiles (`hotel`, `estonia`, `estonia-long`, `lavd`, `needle-checksum`).
+    #[arg(long, global = true)]
+    pub eval_runs: Option<usize>,
+
+    /// Override concurrency for opt-in eval profiles (clamped to server max_concurrency).
+    #[arg(long, global = true)]
+    pub eval_concurrency: Option<usize>,
+
+    /// Override max_tokens for opt-in eval profiles (0 = unbounded).
+    #[arg(long, global = true)]
+    pub eval_max_tokens: Option<usize>,
+
+    /// Scenarios run in parallel for `--suites tool-eval` (leaderboard default: 4).
+    #[arg(long, default_value_t = 4, global = true)]
+    pub tool_eval_parallel: usize,
+
+    /// Include Hard Mode scenarios in `--suites tool-eval` (leaderboard default: on).
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set, global = true)]
+    pub tool_eval_hardmode: bool,
+
+    /// Maximum turns per scenario for `--suites tool-eval` (leaderboard default: 30).
+    #[arg(long, default_value_t = 30, global = true)]
+    pub tool_eval_max_turns: usize,
+
+    /// Per-request timeout in seconds for `--suites tool-eval` (leaderboard default: 600).
+    #[arg(long, default_value_t = 600, global = true)]
+    pub tool_eval_timeout: u64,
+
+    /// Sampling temperature passed to `tool-eval-bench` (leaderboard default: 0.0; Flare clamps if fixed).
+    #[arg(long, default_value_t = 0.0, global = true)]
+    pub tool_eval_temperature: f64,
+
+    /// Path to an existing `tool-eval-bench` binary (skips auto-venv install).
+    #[arg(long, global = true)]
+    pub tool_eval_bin: Option<PathBuf>,
+
+    /// Extra arguments passed through to `tool-eval-bench` (e.g. `--scenarios TC-01 TC-02`).
+    #[arg(long, global = true)]
+    pub tool_eval_args: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -212,7 +252,7 @@ impl AggMode {
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum SuiteKind {
     All,
     Smoke,
@@ -220,6 +260,55 @@ pub enum SuiteKind {
     Decode,
     Mixed,
     Tetris,
+    /// Compact 100-room RGB cycling lights reasoning consistency test (expected: 48).
+    #[value(alias = "hotel-lights", alias = "lights")]
+    Hotel,
+    /// Long-context (~700K char) Estonia vendor-chain reasoning consistency test (v2 prompt).
+    #[value(alias = "estonia-v2")]
+    Estonia,
+    /// Estonia long-context task wrapped with high-reasoning-effort instructions.
+    EstoniaLong,
+    /// 167-row CSV ticket ledger context-consistency & arithmetic test (expected: 72, 46.0).
+    #[value(alias = "lavd-test", alias = "ledger-lavd")]
+    Lavd,
+    /// 8K-token synthetic dataset hiding ALPHA/BETA/GAMMA submitted via tool call (expected: 3332).
+    #[value(alias = "needle", alias = "checksum", alias = "checksum-3332")]
+    NeedleChecksum,
+    /// SeraphimSerapis tool-eval-bench (92 multi-turn tool-calling scenarios, leaderboard settings).
+    #[value(alias = "tool-eval-bench")]
+    ToolEval,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EvalOptions {
+    pub runs: Option<usize>,
+    pub concurrency: Option<usize>,
+    pub max_tokens: Option<usize>,
+    pub tool_eval_parallel: usize,
+    pub tool_eval_hardmode: bool,
+    pub tool_eval_max_turns: usize,
+    pub tool_eval_timeout: u64,
+    pub tool_eval_temperature: f64,
+    pub tool_eval_bin: Option<PathBuf>,
+    pub tool_eval_args: Option<String>,
+}
+
+impl Default for EvalOptions {
+    fn default() -> Self {
+        Self {
+            runs: None,
+            concurrency: None,
+            max_tokens: None,
+            tool_eval_parallel: 4,
+            tool_eval_hardmode: true,
+            tool_eval_max_turns: 30,
+            tool_eval_timeout: 600,
+            tool_eval_temperature: 0.0,
+            tool_eval_bin: None,
+            tool_eval_args: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,6 +333,8 @@ pub struct RunConfig {
     pub save_trace: Option<PathBuf>,
     pub replay_trace: Option<PathBuf>,
     pub json_out: Option<PathBuf>,
+    #[serde(default)]
+    pub eval: EvalOptions,
 }
 
 impl RunConfig {
@@ -305,6 +396,18 @@ impl RunConfig {
             save_trace: cli.save_trace.clone(),
             replay_trace: cli.replay_trace.clone(),
             json_out: cli.json_out.clone(),
+            eval: EvalOptions {
+                runs: cli.eval_runs,
+                concurrency: cli.eval_concurrency,
+                max_tokens: cli.eval_max_tokens,
+                tool_eval_parallel: cli.tool_eval_parallel.max(1),
+                tool_eval_hardmode: cli.tool_eval_hardmode,
+                tool_eval_max_turns: cli.tool_eval_max_turns.max(1),
+                tool_eval_timeout: cli.tool_eval_timeout.max(30),
+                tool_eval_temperature: cli.tool_eval_temperature,
+                tool_eval_bin: cli.tool_eval_bin.clone(),
+                tool_eval_args: cli.tool_eval_args.clone(),
+            },
         }
     }
 

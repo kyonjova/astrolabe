@@ -1,8 +1,10 @@
 pub mod decode;
+pub mod evals;
 pub mod mixed;
 pub mod prefill;
 pub mod smoke;
 pub mod tetris;
+pub mod tool_eval;
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -19,9 +21,9 @@ use crate::client::{ChatRequest, FlareClient, LiveCounters};
 use crate::discovery::{TelemetrySampler, read_hostname};
 use crate::models::{
     AstrolabeReport, CORPUS_VERSION, ClusterTopology, DecodeCellResult, DeepContextDecodePoint,
-    DiscoveredInstance, HeliosMetrics, LiveSnapshot, MixedSuiteResult, ModelInfo,
-    PrefillPointResult, PrefixCacheCheckResult, Provenance, REPORT_SCHEMA_VERSION,
-    SmokeCheckResult, TetrisSuiteResult,
+    DiscoveredInstance, EvalProfileResult, HeliosMetrics, LiveSnapshot, MixedSuiteResult,
+    ModelInfo, PrefillPointResult, PrefixCacheCheckResult, Provenance, REPORT_SCHEMA_VERSION,
+    SmokeCheckResult, TetrisSuiteResult, ToolEvalResult,
 };
 
 #[derive(Clone, Debug)]
@@ -37,6 +39,8 @@ pub enum SuiteEvent {
     DecodeCell(DecodeCellResult),
     MixedFinished(MixedSuiteResult),
     TetrisFinished(Box<TetrisSuiteResult>),
+    EvalFinished(Box<EvalProfileResult>),
+    ToolEvalFinished(Box<ToolEvalResult>),
     TopologySample(ClusterTopology),
     Finished(Box<AstrolabeReport>),
 }
@@ -59,7 +63,7 @@ pub async fn run_all_suites(
     // prefix-cache hits even when re-running with the exact same `--seed` against the same server.
     let run_nonce: u64 = rand::thread_rng().r#gen();
     let live_counters = Arc::new(LiveCounters::default());
-    let client = FlareClient::new(&instance.base_url, api_key)
+    let client = FlareClient::new(&instance.base_url, api_key.clone())
         .expect("discovered base_url must construct reqwest client")
         .with_live_counters(Arc::clone(&live_counters));
     let model = instance.model.clone().unwrap_or_else(|| ModelInfo {
@@ -231,7 +235,11 @@ pub async fn run_all_suites(
 
         // Auto-detect thinking models and cap reasoning at 64 tokens by default so decode suites
         // measure actual Prose/STEM/Business/Coding content rather than 100% <think> monologues.
-        if config.thinking_budget.is_none() && !config.no_thinking && obs.reasoning_tokens_est > 0 {
+        if config.suites.contains(&SuiteKind::Decode)
+            && config.thinking_budget.is_none()
+            && !config.no_thinking
+            && obs.reasoning_tokens_est > 0
+        {
             let mut probe = ChatRequest::simple(&model.id, "Reply OK.", 48);
             probe.stream = false;
             let mut extra = serde_json::Map::new();
@@ -365,6 +373,53 @@ pub async fn run_all_suites(
         None
     };
 
+    // Opt-in reasoning & consistency eval profiles (never part of default `All`)
+    let mut eval_results = Vec::new();
+    for &suite in &config.suites {
+        if cancel.is_cancelled() {
+            break;
+        }
+        if let Some(eval_kind) = evals::EvalProfileKind::from_suite_kind(suite) {
+            let res = evals::run_eval_profile(
+                &client,
+                &model,
+                eval_kind,
+                evals::EvalRunOptions {
+                    runs_override: config.eval.runs,
+                    concurrency_override: config.eval.concurrency,
+                    max_tokens_override: config.eval.max_tokens,
+                    temperature: config.decode_temperature,
+                    no_thinking: config.no_thinking,
+                    explicit_thinking_budget: config.thinking_budget.filter(|&b| b > 0),
+                    base_seed: config.seed,
+                },
+                &cancel,
+                emit.as_ref(),
+            )
+            .await;
+            eval_results.push(res);
+        }
+    }
+
+    // Opt-in external `tool-eval-bench` runner (never part of default `All`)
+    let tool_eval_res = if config.suites.contains(&SuiteKind::ToolEval) && !cancel.is_cancelled() {
+        Some(
+            tool_eval::run_tool_eval_suite(
+                &instance.base_url,
+                &model,
+                api_key.as_deref(),
+                config.seed,
+                &config.eval,
+                config.json_out.as_deref(),
+                &cancel,
+                emit.as_ref(),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
     live_cancel.cancel();
     let _ = live_handle.await;
     let telemetry = sampler.stop_and_summarize().await;
@@ -391,6 +446,8 @@ pub async fn run_all_suites(
         decode: decode_res,
         mixed: mixed_res,
         tetris: tetris_res,
+        evals: eval_results,
+        tool_eval: tool_eval_res,
         telemetry,
     };
 

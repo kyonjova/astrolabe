@@ -493,6 +493,12 @@ impl ApiProtocol {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ObservedToolCall {
+    pub name: String,
+    pub arguments: String,
+}
+
 /// Per-request timing, token accounting, and hygiene output.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RequestObservation {
@@ -533,6 +539,8 @@ pub struct RequestObservation {
     pub full_text: String,
     pub reasoning_text: String,
     pub tool_calls_seen: usize,
+    #[serde(default)]
+    pub tool_calls: Vec<ObservedToolCall>,
     pub top_logprobs_sample: Vec<(String, f64)>,
 }
 
@@ -850,6 +858,122 @@ pub struct TetrisSuiteResult {
     pub metrics_delta: Option<HeliosMetricsDelta>,
 }
 
+/// Per-run outcome stored as a sample inside an `EvalProfileResult`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct EvalSampleOutcome {
+    pub run_index: usize,
+    pub correct: bool,
+    pub score_label: String,
+    pub parsed_answer: String,
+    pub detail: String,
+    pub completion_tokens: u64,
+    pub ttft_ms: Option<f64>,
+    pub decode_tok_s: Option<f64>,
+    pub finish_reason: Option<String>,
+}
+
+/// Aggregate result for one opt-in consistency/reasoning eval profile
+/// (`hotel`, `estonia`, `estonia-long`, `lavd`, `needle-checksum`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct EvalProfileResult {
+    pub profile_id: String,
+    pub label: String,
+    pub prompt_sha256: String,
+    pub prompt_chars: usize,
+    pub prompt_tokens: Option<u64>,
+    pub concurrency: usize,
+    pub requested_runs: usize,
+    pub completed_runs: usize,
+    pub ok_runs: usize,
+    pub failed_runs: usize,
+    pub scout_ttft_ms: Option<f64>,
+    pub scout_prefill_tok_s: Option<f64>,
+    pub correct_count: usize,
+    pub finished_count: usize,
+    pub pass_rate_pct: f64,
+    pub finished_pass_rate_pct: Option<f64>,
+    pub wilson_ci_95: Option<(f64, f64)>,
+    pub label_counts: BTreeMap<String, usize>,
+    pub completion_tokens: SummaryStats,
+    pub ttft_ms: SummaryStats,
+    pub decode_tok_s: SummaryStats,
+    pub wall_s: f64,
+    pub aggregate_tok_s: f64,
+    pub verify_steps_per_sec: Option<f64>,
+    pub mtp_acceptance_rate: Option<f64>,
+    pub expected_summary: String,
+    pub sample_runs: Vec<EvalSampleOutcome>,
+    pub error_samples: Vec<String>,
+    pub metrics_delta: Option<HeliosMetricsDelta>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ToolEvalCategoryScore {
+    pub category: String,
+    pub label: String,
+    pub earned: u64,
+    pub max: u64,
+    pub percent: f64,
+    pub pass_count: usize,
+    pub partial_count: usize,
+    pub fail_count: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ToolEvalCapabilityScore {
+    pub capability: String,
+    pub label: String,
+    pub earned: u64,
+    pub max: u64,
+    pub percent: f64,
+    pub scenarios: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ToolEvalNotPassed {
+    pub scenario_id: String,
+    pub status: String,
+    pub points: u64,
+    pub summary: String,
+    pub failure_kind: Option<String>,
+    pub safety_violation: bool,
+}
+
+/// Structured result from running `SeraphimSerapis/tool-eval-bench`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ToolEvalResult {
+    pub ok: bool,
+    pub status: String,
+    pub error: Option<String>,
+    pub final_score: Option<f64>,
+    pub rating: Option<String>,
+    pub total_points: Option<u64>,
+    pub max_points: Option<u64>,
+    pub scenarios_total: usize,
+    pub pass_count: usize,
+    pub partial_count: usize,
+    pub fail_count: usize,
+    pub graded_count: usize,
+    pub pass_rate_pct: Option<f64>,
+    pub completion_rate_pct: Option<f64>,
+    pub deployability: Option<f64>,
+    pub responsiveness: Option<f64>,
+    pub median_turn_ms: Option<f64>,
+    pub total_tokens: Option<u64>,
+    pub wall_s: f64,
+    pub tool_eval_version: Option<String>,
+    pub config_fingerprint: Option<String>,
+    pub leaderboard_settings: bool,
+    pub hardmode: bool,
+    pub parallel: usize,
+    pub artifacts_dir: Option<String>,
+    pub report_path: Option<String>,
+    pub safety_warnings: Vec<String>,
+    pub categories: Vec<ToolEvalCategoryScore>,
+    pub capabilities: Vec<ToolEvalCapabilityScore>,
+    pub not_passed: Vec<ToolEvalNotPassed>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AstrolabeReport {
     pub provenance: Provenance,
@@ -860,6 +984,10 @@ pub struct AstrolabeReport {
     pub mixed: Option<MixedSuiteResult>,
     #[serde(default)]
     pub tetris: Option<TetrisSuiteResult>,
+    #[serde(default)]
+    pub evals: Vec<EvalProfileResult>,
+    #[serde(default)]
+    pub tool_eval: Option<ToolEvalResult>,
     pub telemetry: TelemetrySummary,
 }
 

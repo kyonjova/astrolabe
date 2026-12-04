@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::hygiene;
-use crate::models::{ApiProtocol, HeliosMetrics, ModelInfo, RequestObservation};
+use crate::models::{
+    ApiProtocol, HeliosMetrics, ModelInfo, ObservedToolCall, RequestObservation,
+};
 use crate::stats;
 
 /// Lock-free atomic counters updated on every streamed SSE chunk so the TUI can render
@@ -753,13 +755,24 @@ fn parse_sse_chunk(protocol: ApiProtocol, val: &Value, obs: &mut RequestObservat
                     if let Some(tcs) = delta["tool_calls"].as_array()
                         && !tcs.is_empty()
                     {
-                        for tc in tcs {
+                        for (pos, tc) in tcs.iter().enumerate() {
+                            let idx = tc["index"].as_u64().map(|v| v as usize).unwrap_or(pos);
+                            if obs.tool_calls.len() <= idx {
+                                obs.tool_calls.resize_with(idx + 1, ObservedToolCall::default);
+                            }
                             if tc.get("id").and_then(|v| v.as_str()).is_some() {
                                 obs.tool_calls_seen += 1;
+                            }
+                            if let Some(name) = tc["function"]["name"].as_str()
+                                && !name.is_empty()
+                            {
+                                obs.tool_calls[idx].name.push_str(name);
+                                got_any = true;
                             }
                             if let Some(args) = tc["function"]["arguments"].as_str()
                                 && !args.is_empty()
                             {
+                                obs.tool_calls[idx].arguments.push_str(args);
                                 obs.full_text.push_str(args);
                                 got_any = true;
                                 got_answer = true;
@@ -928,8 +941,17 @@ fn parse_non_streaming(protocol: ApiProtocol, val: &Value, obs: &mut RequestObse
                 if let Some(tcs) = msg["tool_calls"].as_array() {
                     obs.tool_calls_seen = tcs.len();
                     for tc in tcs {
-                        if let Some(args) = tc["function"]["arguments"].as_str() {
-                            obs.full_text.push_str(args);
+                        let name = tc["function"]["name"].as_str().unwrap_or_default().to_string();
+                        let args = tc["function"]["arguments"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string();
+                        obs.tool_calls.push(ObservedToolCall {
+                            name,
+                            arguments: args.clone(),
+                        });
+                        if !args.is_empty() {
+                            obs.full_text.push_str(&args);
                         }
                     }
                 }

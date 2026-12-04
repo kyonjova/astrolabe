@@ -24,8 +24,8 @@ use crate::compare;
 use crate::discovery::{DiscoveryOptions, discover_instances};
 use crate::models::{
     AstrolabeReport, ClusterTopology, DecodeCellResult, DeepContextDecodePoint, DiscoveredInstance,
-    HeliosMetrics, LiveSnapshot, MixedSuiteResult, PrefillPointResult, PrefixCacheCheckResult,
-    SmokeCheckResult, TetrisSuiteResult,
+    EvalProfileResult, HeliosMetrics, LiveSnapshot, MixedSuiteResult, PrefillPointResult,
+    PrefixCacheCheckResult, SmokeCheckResult, TetrisSuiteResult, ToolEvalResult,
 };
 use crate::suites::{SuiteEvent, run_all_suites};
 
@@ -39,10 +39,11 @@ pub enum Tab {
     Topology,
     Compare,
     Tetris,
+    Evals,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 9] = [
         Tab::Overview,
         Tab::Smoke,
         Tab::Prefill,
@@ -51,6 +52,7 @@ impl Tab {
         Tab::Topology,
         Tab::Compare,
         Tab::Tetris,
+        Tab::Evals,
     ];
 
     pub fn index(self) -> usize {
@@ -67,6 +69,7 @@ impl Tab {
             Self::Topology => "Topology",
             Self::Compare => "Compare",
             Self::Tetris => "Tetris",
+            Self::Evals => "Evals",
         }
     }
 
@@ -91,6 +94,8 @@ pub struct InstanceViewState {
     pub decode_tps_history: Vec<u64>,
     pub mixed_result: Option<MixedSuiteResult>,
     pub tetris_result: Option<TetrisSuiteResult>,
+    pub eval_results: Vec<EvalProfileResult>,
+    pub tool_eval_result: Option<ToolEvalResult>,
     pub live_topology: Option<ClusterTopology>,
     pub live_metrics: Option<HeliosMetrics>,
     pub last_report: Option<AstrolabeReport>,
@@ -151,6 +156,7 @@ pub struct AppState {
     pub smoke_scroll: Option<usize>,
     pub discord_modal: Option<(String, String, u16)>,
     pub add_server_input: Option<String>,
+    pub eval_launcher_idx: Option<usize>,
     pub update_available: Option<String>,
     pub updating: bool,
     pub tick_count: u64,
@@ -260,6 +266,7 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
         smoke_scroll: None,
         discord_modal: None,
         add_server_input: None,
+        eval_launcher_idx: None,
         update_available: None,
         updating: false,
         tick_count: 0,
@@ -523,6 +530,47 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                             }
                             view.tetris_result = Some(*t);
                         }
+                        SuiteEvent::EvalFinished(e) => {
+                            view.push_log(format!(
+                                "Eval {}: {}/{} ({:.1}%) · p50={:.0} tok · {:.1} agg tok/s",
+                                e.profile_id,
+                                e.correct_count,
+                                e.completed_runs,
+                                e.pass_rate_pct,
+                                e.completion_tokens.p50,
+                                e.aggregate_tok_s
+                            ));
+                            if let Some(existing) = view
+                                .eval_results
+                                .iter_mut()
+                                .find(|x| x.profile_id == e.profile_id)
+                            {
+                                *existing = *e;
+                            } else {
+                                view.eval_results.push(*e);
+                            }
+                        }
+                        SuiteEvent::ToolEvalFinished(te) => {
+                            if te.ok {
+                                view.push_log(format!(
+                                    "Tool-Eval-Bench: {}/100 {} ({}/{} pass, {} warn, {:.0}s)",
+                                    te.final_score
+                                        .map(|v| format!("{v:.0}"))
+                                        .unwrap_or_else(|| "--".into()),
+                                    te.rating.as_deref().unwrap_or(""),
+                                    te.pass_count,
+                                    te.graded_count,
+                                    te.safety_warnings.len(),
+                                    te.wall_s
+                                ));
+                            } else {
+                                view.push_log(format!(
+                                    "ERR Tool-Eval-Bench: {}",
+                                    te.error.as_deref().unwrap_or("failed")
+                                ));
+                            }
+                            view.tool_eval_result = Some(*te);
+                        }
                         SuiteEvent::TopologySample(t) => {
                             view.live_topology = Some(t);
                         }
@@ -618,6 +666,48 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                 continue;
             }
 
+            // If the Opt-In Eval Launcher modal is open, pick and launch an eval suite.
+            if let Some(idx) = app.eval_launcher_idx {
+                const CHOICES: [SuiteKind; 6] = [
+                    SuiteKind::Hotel,
+                    SuiteKind::Estonia,
+                    SuiteKind::EstoniaLong,
+                    SuiteKind::Lavd,
+                    SuiteKind::NeedleChecksum,
+                    SuiteKind::ToolEval,
+                ];
+                let launch = |choice: SuiteKind,
+                              app: &mut AppState,
+                              active_cancel: &mut Option<CancellationToken>| {
+                    app.eval_launcher_idx = None;
+                    app.active_tab = Tab::Evals;
+                    if !app.any_running() {
+                        start_suite_run(&cli, app, vec![choice], &tx, active_cancel);
+                    }
+                };
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('v') | KeyCode::Char('q') => {
+                        app.eval_launcher_idx = None;
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        app.eval_launcher_idx =
+                            Some(if idx == 0 { CHOICES.len() - 1 } else { idx - 1 });
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        app.eval_launcher_idx = Some((idx + 1) % CHOICES.len());
+                    }
+                    KeyCode::Enter => {
+                        launch(CHOICES[idx.min(CHOICES.len() - 1)], &mut app, &mut active_cancel);
+                    }
+                    KeyCode::Char(c @ '1'..='6') => {
+                        let pick = (c as usize) - ('1' as usize);
+                        launch(CHOICES[pick], &mut app, &mut active_cancel);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+
             match key.code {
                 KeyCode::Char('q') => {
                     if let Some(ref c) = active_cancel {
@@ -635,6 +725,7 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                 KeyCode::Char('6') => app.active_tab = Tab::Topology,
                 KeyCode::Char('7') => app.active_tab = Tab::Compare,
                 KeyCode::Char('8') => app.active_tab = Tab::Tetris,
+                KeyCode::Char('9') => app.active_tab = Tab::Evals,
                 // `[` / `]` switch servers from ANY tab!
                 KeyCode::Char('[') => {
                     if !app.instances.is_empty() && app.selected_idx > 0 {
@@ -903,6 +994,9 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                     app.active_tab = Tab::Tetris;
                     start_suite_run(&cli, &mut app, vec![SuiteKind::Tetris], &tx, &mut active_cancel);
                 }
+                KeyCode::Char('v') if !app.any_running() => {
+                    app.eval_launcher_idx = Some(0);
+                }
                 KeyCode::Char('o') => {
                     let html_path = app
                         .current_view()
@@ -1086,6 +1180,9 @@ fn start_suite_run(
         }
         if cfg.suites.contains(&SuiteKind::Tetris) {
             view.tetris_result = None;
+        }
+        if cfg.suites.contains(&SuiteKind::ToolEval) {
+            view.tool_eval_result = None;
         }
         view.errors.clear();
         view.live = None;

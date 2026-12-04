@@ -267,6 +267,47 @@ pub fn compare_reports(base: &AstrolabeReport, cand: &AstrolabeReport) -> Compar
         }
     }
 
+    // Opt-in eval profile diffs matched by profile_id
+    for be in &base.evals {
+        if let Some(ce) = cand.evals.iter().find(|e| e.profile_id == be.profile_id) {
+            push_diff(
+                &mut diffs,
+                "Eval",
+                format!("{} pass%", be.profile_id),
+                "%",
+                true,
+                be.pass_rate_pct,
+                ce.pass_rate_pct,
+            );
+            if be.completion_tokens.count > 0 && ce.completion_tokens.count > 0 {
+                push_diff(
+                    &mut diffs,
+                    "Eval",
+                    format!("{} tok p50", be.profile_id),
+                    "tok",
+                    false,
+                    be.completion_tokens.p50,
+                    ce.completion_tokens.p50,
+                );
+            }
+        }
+    }
+
+    // tool-eval-bench diff
+    if let (Some(bt), Some(ct)) = (&base.tool_eval, &cand.tool_eval)
+        && let (Some(bs), Some(cs)) = (bt.final_score, ct.final_score)
+    {
+        push_diff(
+            &mut diffs,
+            "ToolEval",
+            "tool-eval-bench".into(),
+            "pts",
+            true,
+            bs,
+            cs,
+        );
+    }
+
     ComparisonReport { warnings, diffs }
 }
 

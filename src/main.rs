@@ -352,6 +352,68 @@ async fn cmd_run(cli: &Cli, suites: Vec<SuiteKind>) -> Result<()> {
                 t.saved_html_path.as_deref().unwrap_or("(not saved)"),
             );
         }
+        SuiteEvent::EvalFinished(e) => {
+            let labels: Vec<String> = e
+                .label_counts
+                .iter()
+                .map(|(k, v)| format!("{}={v}", k.to_uppercase()))
+                .collect();
+            let ci = e
+                .wilson_ci_95
+                .map(|(lo, hi)| format!(" [95% CI {lo:.1}–{hi:.1}%]"))
+                .unwrap_or_default();
+            println!(
+                "  [EVAL] {:<14} {}/{} ({:.1}%){ci} | C{} | tok p50/p95={:.0}/{:.0} | {:.1} agg tok/s | {}",
+                e.profile_id,
+                e.correct_count,
+                e.completed_runs,
+                e.pass_rate_pct,
+                e.concurrency,
+                e.completion_tokens.p50,
+                e.completion_tokens.p95,
+                e.aggregate_tok_s,
+                labels.join(" ")
+            );
+            for err in &e.error_samples {
+                println!("         ERR: {err}");
+            }
+        }
+        SuiteEvent::ToolEvalFinished(te) => {
+            if te.ok {
+                println!(
+                    "  [TOOL] tool-eval-bench: {}/100 {} | pass={}/{} partial={} fail={} | deploy={} resp={} | {:.1}s",
+                    te.final_score
+                        .map(|v| format!("{v:.0}"))
+                        .unwrap_or_else(|| "--".into()),
+                    te.rating.as_deref().unwrap_or(""),
+                    te.pass_count,
+                    te.graded_count,
+                    te.partial_count,
+                    te.fail_count,
+                    te.deployability
+                        .map(|v| format!("{v:.0}"))
+                        .unwrap_or_else(|| "--".into()),
+                    te.responsiveness
+                        .map(|v| format!("{v:.0}"))
+                        .unwrap_or_else(|| "--".into()),
+                    te.wall_s
+                );
+                if !te.safety_warnings.is_empty() {
+                    println!("         Safety warnings ({}):", te.safety_warnings.len());
+                    for w in te.safety_warnings.iter().take(5) {
+                        println!("           ! {w}");
+                    }
+                }
+                if let Some(ref dir) = te.artifacts_dir {
+                    println!("         Artifacts: {dir}");
+                }
+            } else {
+                eprintln!(
+                    "  [TOOL] tool-eval-bench FAILED: {}",
+                    te.error.as_deref().unwrap_or("unknown error")
+                );
+            }
+        }
         SuiteEvent::LiveTick(_) | SuiteEvent::TopologySample(_) | SuiteEvent::Finished(_) => {}
     });
 
@@ -649,6 +711,7 @@ mod integration_tests {
             save_trace: Some(trace_path.clone()),
             replay_trace: None,
             json_out: Some(json_out.clone()),
+            eval: Default::default(),
         };
 
         let report = run_all_suites(

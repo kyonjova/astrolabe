@@ -7,8 +7,8 @@ use base64::Engine;
 use crate::cli::RunConfig;
 use crate::models::{
     AstrolabeReport, ClusterTopology, DecodeCellResult, DeepContextDecodePoint, DiscoveredInstance,
-    EffectiveTemperature, MixedSuiteResult, PrefillPointResult, PrefixCacheCheckResult,
-    SmokeCheckResult, TelemetrySummary, TetrisSuiteResult,
+    EffectiveTemperature, EvalProfileResult, MixedSuiteResult, PrefillPointResult,
+    PrefixCacheCheckResult, SmokeCheckResult, TelemetrySummary, TetrisSuiteResult, ToolEvalResult,
 };
 
 const DISCORD_MAX_CHARS: usize = 1980;
@@ -28,6 +28,8 @@ pub struct DiscordSummaryInput<'a> {
     pub decode_cells: &'a [DecodeCellResult],
     pub mixed: Option<&'a MixedSuiteResult>,
     pub tetris: Option<&'a TetrisSuiteResult>,
+    pub evals: &'a [EvalProfileResult],
+    pub tool_eval: Option<&'a ToolEvalResult>,
 }
 
 pub fn format_from_report(report: &AstrolabeReport) -> String {
@@ -74,6 +76,8 @@ pub fn format_from_report(report: &AstrolabeReport) -> String {
         decode_cells: decode,
         mixed: report.mixed.as_ref(),
         tetris: report.tetris.as_ref(),
+        evals: &report.evals,
+        tool_eval: report.tool_eval.as_ref(),
     })
 }
 
@@ -123,6 +127,8 @@ pub fn format_from_live(
         decode_cells: &view.decode_cells,
         mixed: view.mixed_result.as_ref(),
         tetris: view.tetris_result.as_ref(),
+        evals: &view.eval_results,
+        tool_eval: view.tool_eval_result.as_ref(),
     })
 }
 
@@ -253,6 +259,21 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
                 .map(|v| format!("{v:.1}"))
                 .unwrap_or_else(|| "--".into()),
         ));
+    }
+    for e in inp.evals {
+        pills.push(format!(
+            "**{}** `{}/{} ({:.0}%)`",
+            short_eval_name(&e.profile_id),
+            e.correct_count,
+            e.completed_runs,
+            e.pass_rate_pct
+        ));
+    }
+    if let Some(te) = inp.tool_eval
+        && te.ok
+        && let Some(sc) = te.final_score
+    {
+        pills.push(format!("**ToolEval** `{sc:.0}/100`"));
     }
     if !pills.is_empty() {
         out.push('\n');
@@ -599,6 +620,79 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         ));
     }
 
+    // 5. Opt-in consistency & reasoning evals (Hotel, Estonia, LAVD, Needle)
+    if !inp.evals.is_empty() {
+        if !table.is_empty() {
+            table.push('\n');
+        }
+        table.push_str("EVALS · consistency & reasoning\n");
+        table.push_str(SECTION_RULE);
+        table.push('\n');
+        table.push_str("Profile    Pass        p50t   Agg  Detail\n");
+        for e in inp.evals {
+            let pass_col = format!(
+                "{}/{} ({:.0}%)",
+                e.correct_count, e.completed_runs, e.pass_rate_pct
+            );
+            let detail = e
+                .label_counts
+                .iter()
+                .filter(|(k, _)| *k != "pass" && *k != "exact")
+                .map(|(k, v)| format!("{}:{v}", short_eval_label(k)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let detail_str = if detail.is_empty() {
+                "clean".into()
+            } else {
+                truncate_chars(&detail, 12)
+            };
+            table.push_str(&format!(
+                "{:<9} {:<11} {:>5.0} {:>5.1}  {detail_str}\n",
+                short_eval_name(&e.profile_id),
+                pass_col,
+                e.completion_tokens.p50,
+                e.aggregate_tok_s
+            ));
+        }
+    }
+
+    // 6. tool-eval-bench
+    if let Some(te) = inp.tool_eval
+        && te.ok
+    {
+        if !table.is_empty() {
+            table.push('\n');
+        }
+        table.push_str(&format!(
+            "TOOL-EVAL-BENCH{}\n",
+            if te.hardmode { " · HardMode" } else { "" }
+        ));
+        table.push_str(SECTION_RULE);
+        table.push('\n');
+        table.push_str(&format!(
+            "Score {}/100 {} · {}/{} pass · {} part · {} fail\n",
+            te.final_score
+                .map(|v| format!("{v:.0}"))
+                .unwrap_or_else(|| "--".into()),
+            te.rating.as_deref().unwrap_or(""),
+            te.pass_count,
+            te.graded_count,
+            te.partial_count,
+            te.fail_count,
+        ));
+        table.push_str(&format!(
+            "Deploy {} · Resp {} · Warn {} · {:.0}s\n",
+            te.deployability
+                .map(|v| format!("{v:.0}"))
+                .unwrap_or_else(|| "--".into()),
+            te.responsiveness
+                .map(|v| format!("{v:.0}"))
+                .unwrap_or_else(|| "--".into()),
+            te.safety_warnings.len(),
+            te.wall_s
+        ));
+    }
+
     if !table.is_empty() {
         out.push_str("```text\n");
         out.push_str(table.trim_end());
@@ -654,6 +748,32 @@ fn cell_peak_1s(c: &DecodeCellResult) -> f64 {
     c.answer_peak_1s_agg_tok_s
         .or(c.peak_1s_agg_tok_s)
         .unwrap_or(c.aggregate_tok_s)
+}
+
+fn short_eval_name(id: &str) -> &str {
+    match id {
+        "hotel-lights" => "Hotel",
+        "estonia" => "Estonia",
+        "estonia-long" => "Estonia+",
+        "lavd-test" => "LAVD",
+        "needle-checksum" => "Needle",
+        other => other,
+    }
+}
+
+fn short_eval_label(k: &str) -> &str {
+    match k {
+        "decoy" => "dcy",
+        "not_stated" => "n/s",
+        "truncated" => "trn",
+        "near_miss" => "3330",
+        "wrong_checksum" => "sum",
+        "wrong_facts" => "fct",
+        "ambiguous" => "amb",
+        "near" => "near",
+        "fail" => "fail",
+        other => other,
+    }
 }
 
 fn short_domain(d: crate::models::DecodeDomain) -> &'static str {
@@ -836,6 +956,7 @@ mod tests {
             save_trace: None,
             replay_trace: None,
             json_out: None,
+            eval: Default::default(),
         };
         let topo = ClusterTopology {
             mode: "local-nvml".into(),
@@ -856,6 +977,8 @@ mod tests {
             decode_cells: &[],
             mixed: None,
             tetris: None,
+            evals: &[],
+            tool_eval: None,
         });
         assert!(out.contains("Astrolabe"));
         assert!(out.contains("Inkling-2-Mini"));
@@ -880,6 +1003,7 @@ mod tests {
             save_trace: None,
             replay_trace: None,
             json_out: None,
+            eval: Default::default(),
         };
         let topo = ClusterTopology::default();
         let pts = vec![
@@ -939,6 +1063,8 @@ mod tests {
             decode_cells: &[],
             mixed: None,
             tetris: None,
+            evals: &[],
+            tool_eval: None,
         });
         assert!(out.contains("**Prefill** `3,251 t/s`"));
         assert!(out.contains("16385"));
@@ -963,6 +1089,7 @@ mod tests {
             save_trace: None,
             replay_trace: None,
             json_out: None,
+            eval: Default::default(),
         };
         let model = crate::models::ModelInfo {
             id: "Amazon-Ergo".into(),
@@ -1038,6 +1165,8 @@ mod tests {
             decode_cells: &[],
             mixed: Some(&mixed),
             tetris: None,
+            evals: &[],
+            tool_eval: None,
         });
         assert!(out.contains("**NVIDIA GB300** `gb300`"));
         assert!(out.contains("T `1.0` *(clamped)*"));
