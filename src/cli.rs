@@ -162,6 +162,13 @@ pub enum Command {
         #[arg(long, default_value_t = false)]
         copy: bool,
     },
+
+    /// Check GitHub Releases and self-update the `astrolabe` binary in place.
+    Update {
+        /// Reinstall the latest release even if already on the same version.
+        #[arg(long, default_value_t = false)]
+        force: bool,
+    },
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -147,6 +147,8 @@ pub struct AppState {
     pub smoke_scroll: Option<usize>,
     pub discord_modal: Option<(String, String, u16)>,
     pub add_server_input: Option<String>,
+    pub update_available: Option<String>,
+    pub updating: bool,
     pub tick_count: u64,
 }
 
@@ -228,6 +230,8 @@ enum BgMessage {
     Suite(String, SuiteEvent),
     MetricsPoll(String, HeliosMetrics),
     IdleTopologyPoll(String, ClusterTopology),
+    UpdateAvailable(String),
+    UpdateFinished(Result<crate::update::UpdateOutcome, String>),
 }
 
 pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
@@ -252,12 +256,25 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
         smoke_scroll: None,
         discord_modal: None,
         add_server_input: None,
+        update_available: None,
+        updating: false,
         tick_count: 0,
     };
     app.push_global_log("Astrolabe observatory initialized. Scanning for Hyperflare endpoints...");
 
     let (tx, mut rx) = mpsc::unbounded_channel::<BgMessage>();
     spawn_discovery(&cli, tx.clone());
+    // Silent background check for newer GitHub releases (non-fatal if offline).
+    {
+        let tx_u = tx.clone();
+        tokio::spawn(async move {
+            if let Ok(rel) = crate::update::check_latest_release().await
+                && crate::update::is_newer(&rel.version, crate::update::current_version())
+            {
+                let _ = tx_u.send(BgMessage::UpdateAvailable(rel.tag));
+            }
+        });
+    }
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();
@@ -267,6 +284,7 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
 
     let mut active_cancel: Option<CancellationToken> = None;
     let mut last_metrics_poll = Instant::now();
+    let mut restart_exe: Option<PathBuf> = None;
 
     let result = loop {
         app.tick_count = app.tick_count.wrapping_add(1);
@@ -310,6 +328,49 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                 BgMessage::IdleTopologyPoll(url, t) => {
                     if app.running_url.as_deref() != Some(url.as_str()) {
                         app.view_for_url_mut(&url).live_topology = Some(t);
+                    }
+                }
+                BgMessage::UpdateAvailable(tag) => {
+                    app.update_available = Some(tag.clone());
+                    app.push_selected_log(format!(
+                        "Update available: {tag} — press 'u' to update & hot-reload."
+                    ));
+                }
+                BgMessage::UpdateFinished(outcome) => {
+                    app.updating = false;
+                    match outcome {
+                        Ok(crate::update::UpdateOutcome::AlreadyUpToDate { current, latest }) => {
+                            let msg = format!(
+                                "✓ Astrolabe v{current} is already up to date (latest: v{latest})."
+                            );
+                            if let Some(url) = app.selected_url().map(str::to_owned) {
+                                let v = app.view_for_url_mut(&url);
+                                v.status_message = msg.clone();
+                                v.push_log(msg);
+                            } else {
+                                app.global_status = msg.clone();
+                                app.push_global_log(msg);
+                            }
+                            app.update_available = None;
+                        }
+                        Ok(crate::update::UpdateOutcome::Updated { from, to, exe_path }) => {
+                            app.push_selected_log(format!(
+                                "✓ Updated Astrolabe v{from} -> v{to}; hot-reloading..."
+                            ));
+                            restart_exe = Some(exe_path);
+                            break;
+                        }
+                        Err(e) => {
+                            let msg = format!("Update failed: {e}");
+                            if let Some(url) = app.selected_url().map(str::to_owned) {
+                                let v = app.view_for_url_mut(&url);
+                                v.status_message = msg.clone();
+                                v.push_log(format!("ERR {msg}"));
+                            } else {
+                                app.global_status = msg.clone();
+                                app.push_global_log(format!("ERR {msg}"));
+                            }
+                        }
                     }
                 }
                 BgMessage::Suite(url, ev) => {
@@ -460,6 +521,9 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                     }
                 }
             }
+        }
+        if restart_exe.is_some() {
+            break Ok(());
         }
 
         // Periodic lightweight Helios `/metrics` + idle GPU topology refresh every 2s for selected server
@@ -632,6 +696,25 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                     }
                     _ => {}
                 },
+                KeyCode::Char('u') if !app.any_running() && !app.updating => {
+                    app.updating = true;
+                    let msg = "Checking GitHub Releases for Astrolabe update...".to_string();
+                    if let Some(url) = app.selected_url().map(str::to_owned) {
+                        let v = app.view_for_url_mut(&url);
+                        v.status_message = msg.clone();
+                        v.push_log(msg);
+                    } else {
+                        app.global_status = msg.clone();
+                        app.push_global_log(msg);
+                    }
+                    let tx_u = tx.clone();
+                    tokio::spawn(async move {
+                        let res = crate::update::perform_self_update(false)
+                            .await
+                            .map_err(|e| format!("{e:#}"));
+                        let _ = tx_u.send(BgMessage::UpdateFinished(res));
+                    });
+                }
                 KeyCode::Char('+') if !app.any_running() => {
                     app.add_server_input = Some(String::new());
                 }
@@ -802,6 +885,9 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
+    if let Some(exe) = restart_exe {
+        crate::update::exec_restart(&exe)?;
+    }
     result
 }
 

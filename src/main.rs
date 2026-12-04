@@ -9,6 +9,7 @@ mod prompts;
 mod stats;
 mod suites;
 mod tui;
+mod update;
 
 use std::sync::Arc;
 
@@ -75,6 +76,21 @@ async fn main() -> Result<()> {
                 );
             }
             println!("{summary}");
+            Ok(())
+        }
+        Some(Command::Update { force }) => {
+            println!("Checking GitHub Releases for Astrolabe updates...");
+            match update::perform_self_update(force).await? {
+                update::UpdateOutcome::AlreadyUpToDate { current, latest } => {
+                    println!("✓ Astrolabe v{current} is already up to date (latest: v{latest}).");
+                }
+                update::UpdateOutcome::Updated { from, to, exe_path } => {
+                    println!(
+                        "✓ Updated Astrolabe v{from} -> v{to} ({})",
+                        exe_path.display()
+                    );
+                }
+            }
             Ok(())
         }
     }

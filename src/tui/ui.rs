@@ -315,6 +315,19 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
             Style::default().fg(BG).bg(RED).add_modifier(Modifier::BOLD),
         ));
     }
+    if app.updating {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            " UPDATING ",
+            Style::default().fg(BG).bg(PURPLE).add_modifier(Modifier::BOLD),
+        ));
+    } else if let Some(ref tag) = app.update_available {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            format!(" ↑{tag}[u] "),
+            Style::default().fg(BG).bg(CYAN).add_modifier(Modifier::BOLD),
+        ));
+    }
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -2012,6 +2025,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
             crate::cli::AggMode::Sustained => "Agg:sus",
         }),
         key_hint("d", "Scan"),
+        key_hint("u", "Upd"),
         key_hint("y", "Discord"),
         key_hint("w", "Save"),
         key_hint("c", if app.any_running() { "Stop" } else { "Idle" }),
@@ -2669,6 +2683,8 @@ mod screenshot_gen {
             smoke_scroll: None,
             discord_modal: None,
             add_server_input: None,
+            update_available: None,
+            updating: false,
             tick_count: 14,
         }
     }

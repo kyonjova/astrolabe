@@ -126,6 +126,7 @@ Standard LLM benchmark scripts often get fooled by silent prefix-cache hits, col
 | **`t`** | Cycle thinking mode (`auto64` → `uncap` → `no-think`) |
 | **`a`** | Live-toggle aggregate decode window (`AGG:OVL` overlap ↔ `AGG:SUS` sustained) |
 | **`d`** | Rescan local / mDNS / Orbit / SSH Flare endpoints |
+| **`u`** | Check GitHub Releases, self-update in place, and hot-reload the TUI |
 | **`y`** | Copy Discord-ready summary card to clipboard & open preview modal |
 | **`w`** | Export full JSON report for the selected server |
 | **`c`** | Cancel the active run gracefully (preserving partial results) |
@@ -185,6 +186,9 @@ astrolabe tui --baseline baseline.json
 # 7. Format any saved JSON report for Discord (and copy straight to clipboard)
 astrolabe discord baseline.json --copy
 astrolabe discord baseline.json --agg-mode sustained
+
+# 8. Self-update to the latest GitHub Release
+astrolabe update
 ```
 
 ### Profiles
