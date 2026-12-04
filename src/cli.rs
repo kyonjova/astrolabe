@@ -218,6 +218,7 @@ pub enum SuiteKind {
     Prefill,
     Decode,
     Mixed,
+    Tetris,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -534,7 +534,7 @@ async fn execute_trace_event(
             let req = ChatRequest {
                 model: model_id.to_string(),
                 messages: msgs,
-                max_tokens: ev.max_tokens,
+                max_tokens: Some(ev.max_tokens),
                 temperature: if ev.kind == "cold_prefill" { 0.0 } else { 0.5 },
                 seed: Some(ev.prompt_seed),
                 stream: true,

@@ -3,4 +3,5 @@
 *.pdb
 .DS_Store
 astrolabe-*.json
+astrolabe-tetris-*.html
 *.jsonl

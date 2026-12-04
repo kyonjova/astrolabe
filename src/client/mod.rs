@@ -57,7 +57,8 @@ pub struct FlareClient {
 pub struct ChatRequest {
     pub model: String,
     pub messages: Vec<Value>,
-    pub max_tokens: usize,
+    /// When `None`, `max_tokens` is omitted from the request body so generation runs unbounded to EOS.
+    pub max_tokens: Option<usize>,
     pub temperature: f64,
     pub seed: Option<u64>,
     pub stream: bool,
@@ -73,7 +74,30 @@ impl ChatRequest {
         Self {
             model: model.into(),
             messages: vec![json!({"role": "user", "content": user_prompt.into()})],
-            max_tokens,
+            max_tokens: Some(max_tokens),
+            temperature: 0.0,
+            seed: Some(42),
+            stream: true,
+            stop: None,
+            tools: None,
+            response_format: None,
+            logprobs: None,
+            extra: None,
+        }
+    }
+
+    pub fn unbounded(
+        model: impl Into<String>,
+        system_prompt: impl Into<String>,
+        user_prompt: impl Into<String>,
+    ) -> Self {
+        Self {
+            model: model.into(),
+            messages: vec![
+                json!({"role": "system", "content": system_prompt.into()}),
+                json!({"role": "user", "content": user_prompt.into()}),
+            ],
+            max_tokens: None,
             temperature: 0.0,
             seed: Some(42),
             stream: true,
@@ -278,11 +302,13 @@ impl FlareClient {
         let mut body = json!({
             "model": req.model,
             "messages": req.messages,
-            "max_tokens": req.max_tokens,
             "temperature": req.temperature,
             "stream": req.stream,
         });
         let obj = body.as_object_mut().unwrap();
+        if let Some(mt) = req.max_tokens {
+            obj.insert("max_tokens".into(), json!(mt));
+        }
         if req.stream {
             obj.insert("stream_options".into(), json!({"include_usage": true}));
         }

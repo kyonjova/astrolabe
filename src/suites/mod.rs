@@ -2,6 +2,7 @@ pub mod decode;
 pub mod mixed;
 pub mod prefill;
 pub mod smoke;
+pub mod tetris;
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -20,7 +21,7 @@ use crate::models::{
     AstrolabeReport, CORPUS_VERSION, ClusterTopology, DecodeCellResult, DeepContextDecodePoint,
     DiscoveredInstance, HeliosMetrics, LiveSnapshot, MixedSuiteResult, ModelInfo,
     PrefillPointResult, PrefixCacheCheckResult, Provenance, REPORT_SCHEMA_VERSION,
-    SmokeCheckResult,
+    SmokeCheckResult, TetrisSuiteResult,
 };
 
 #[derive(Clone, Debug)]
@@ -35,6 +36,7 @@ pub enum SuiteEvent {
     DeepContextPoint(DeepContextDecodePoint),
     DecodeCell(DecodeCellResult),
     MixedFinished(MixedSuiteResult),
+    TetrisFinished(Box<TetrisSuiteResult>),
     TopologySample(ClusterTopology),
     Finished(Box<AstrolabeReport>),
 }
@@ -328,6 +330,27 @@ pub async fn run_all_suites(
         None
     };
 
+    let tetris_res = if config.suites.contains(&SuiteKind::Tetris) && !cancel.is_cancelled() {
+        Some(
+            tetris::run_tetris_suite(
+                &client,
+                &model,
+                config.seed,
+                run_nonce,
+                tetris::TetrisOptions {
+                    temperature: config.decode_temperature,
+                    no_thinking: config.no_thinking,
+                    explicit_thinking_budget: config.thinking_budget.filter(|&b| b > 0),
+                },
+                &cancel,
+                emit.as_ref(),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
     live_cancel.cancel();
     let _ = live_handle.await;
     let telemetry = sampler.stop_and_summarize().await;
@@ -353,6 +376,7 @@ pub async fn run_all_suites(
         prefill: prefill_res,
         decode: decode_res,
         mixed: mixed_res,
+        tetris: tetris_res,
         telemetry,
     };
 

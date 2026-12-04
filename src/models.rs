@@ -681,6 +681,43 @@ pub struct LiveSnapshot {
     pub cell_target_tokens: u64,
 }
 
+/// Unbounded real-world one-shot coding benchmark: recreate Tetris with visuals & Web Audio music.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TetrisSuiteResult {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub finish_reason: Option<String>,
+    pub wall_s: f64,
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: u64,
+    pub reasoning_chunks: usize,
+    pub answer_chunks: usize,
+    pub answer_share_pct: Option<f64>,
+    pub ttft_ms: Option<f64>,
+    pub ttfa_ms: Option<f64>,
+    pub decode_tok_s: Option<f64>,
+    pub peak_1s_tok_s: Option<f64>,
+    pub peak_3s_tok_s: Option<f64>,
+    pub answer_decode_tok_s: Option<f64>,
+    pub answer_peak_1s_tok_s: Option<f64>,
+    pub itl_ms: SummaryStats,
+    pub verify_steps_per_sec: Option<f64>,
+    pub peak_1s_verify_steps_per_sec: Option<f64>,
+    pub draft_steps_per_sec: Option<f64>,
+    pub mtp_acceptance_rate: Option<f64>,
+    pub tokens_per_verify_step: Option<f64>,
+    pub effective_weight_bandwidth_gb_s: Option<f64>,
+    pub has_html_doc: bool,
+    pub has_canvas_or_svg: bool,
+    pub has_web_audio: bool,
+    pub has_game_loop: bool,
+    pub html_bytes: usize,
+    pub saved_html_path: Option<String>,
+    pub hygiene_clean: bool,
+    pub preview_lines: Vec<String>,
+    pub metrics_delta: Option<HeliosMetricsDelta>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AstrolabeReport {
     pub provenance: Provenance,
@@ -689,5 +726,7 @@ pub struct AstrolabeReport {
     pub prefill: Option<PrefillSuiteResult>,
     pub decode: Option<DecodeSuiteResult>,
     pub mixed: Option<MixedSuiteResult>,
+    #[serde(default)]
+    pub tetris: Option<TetrisSuiteResult>,
     pub telemetry: TelemetrySummary,
 }

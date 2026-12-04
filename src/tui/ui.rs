@@ -80,6 +80,7 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
         Tab::Mixed => draw_mixed(frame, root[2], app),
         Tab::Topology => draw_topology(frame, root[2], app),
         Tab::Compare => draw_compare(frame, root[2], app),
+        Tab::Tetris => draw_tetris(frame, root[2], app),
     }
 
     draw_footer(frame, root[3], app);
@@ -397,6 +398,13 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &AppState) {
                         Style::default().fg(PURPLE),
                     ));
                 }
+                Tab::Tetris if view.tetris_result.is_some() => {
+                    let ok = view.tetris_result.as_ref().is_some_and(|t| t.ok && t.has_html_doc);
+                    spans.push(Span::styled(
+                        if ok { " ✓" } else { " !" },
+                        Style::default().fg(if ok { GREEN } else { AMBER }),
+                    ));
+                }
                 _ => {}
             }
             spans.push(Span::raw(" "));
@@ -680,7 +688,7 @@ fn draw_live_cockpit(frame: &mut Frame, area: Rect, app: &AppState, show_wavefor
         cards[3],
     );
 
-    // Row 2: Live Cell Progress Gauge (showing think + answer tokens vs cell target)
+    // Row 2: Live Cell Progress Gauge (fixed target OR unbounded streaming token counter for Tetris!)
     let (ratio, gauge_label, gauge_col) = if let Some(s) = snap
         && s.cell_target_tokens > 0
         && running
@@ -702,6 +710,26 @@ fn draw_live_cockpit(frame: &mut Frame, area: Rect, app: &AppState, show_wavefor
             PURPLE
         };
         (r, lbl, col)
+    } else if let Some(s) = snap
+        && s.cell_target_tokens == 0
+        && running
+        && (s.cell_reasoning_tokens + s.cell_answer_tokens > 0)
+    {
+        let done = s.cell_reasoning_tokens + s.cell_answer_tokens;
+        let pulse = (((app.tick_count % 40) as f64) / 40.0).clamp(0.08, 0.96);
+        let lbl = format!(
+            "{}  │  think: {} tok  ·  code: {} tok  │  {} tok (unbounded)",
+            app.current_status(),
+            s.cell_reasoning_tokens,
+            s.cell_answer_tokens,
+            done
+        );
+        let col = if s.cell_answer_tokens > 0 {
+            GREEN
+        } else {
+            PURPLE
+        };
+        (pulse, lbl, col)
     } else {
         (
             if view.last_report.is_some() && !running { 1.0 } else { 0.0 },
@@ -827,6 +855,7 @@ fn draw_overview(frame: &mut Frame, area: Rect, app: &AppState) {
                         || !v.prefill_points.is_empty()
                         || !v.decode_cells.is_empty()
                         || v.mixed_result.is_some()
+                        || v.tetris_result.is_some()
                 });
                 let state_tag = if is_inst_running {
                     Span::styled(
@@ -2011,13 +2040,225 @@ fn draw_compare(frame: &mut Frame, area: Rect, app: &AppState) {
     frame.render_widget(table, chunks[1]);
 }
 
+fn draw_tetris(frame: &mut Frame, area: Rect, app: &AppState) {
+    let vert = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(13), Constraint::Min(10)])
+        .split(area);
+
+    draw_live_cockpit(frame, vert[0], app, true);
+
+    let Some(ref t) = app.current_view().tetris_result else {
+        let p = Paragraph::new(vec![
+            Line::from(""),
+            Line::from(Span::styled(
+                "  Unbounded One-Shot Coding Challenge: Recreate Tetris with stunning visuals & Web Audio music.",
+                Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(""),
+            Line::from(Span::styled(
+                "  • No max_tokens ceiling & no automatic thinking cap — lets the model run to natural EOS.",
+                Style::default().fg(TEXT),
+            )),
+            Line::from(Span::styled(
+                "  • Auto-extracts and saves the playable HTML5 game so you can press 'o' to launch it in your browser!",
+                Style::default().fg(CYAN),
+            )),
+            Line::from(""),
+            Line::from(Span::styled(
+                "  Press 'g' to start the Tetris benchmark on the currently selected Flare server.",
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+            )),
+        ])
+        .block(panel_block("Tetris — Unbounded Visuals & Web Audio Benchmark"));
+        frame.render_widget(p, vert[1]);
+        return;
+    };
+
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .split(vert[1]);
+
+    let finish_str = t.finish_reason.as_deref().unwrap_or("--");
+    let finish_col = if finish_str == "stop" { GREEN } else { AMBER };
+    let left_lines = vec![
+        kv_line(
+            "Status / Finish",
+            &format!(
+                "{} | finish={finish_str} | {:.1}s wall",
+                if t.ok { "OK" } else { "FAIL" },
+                t.wall_s
+            ),
+            if t.ok { finish_col } else { RED },
+        ),
+        kv_line(
+            "Tokens Generated",
+            &format!(
+                "{} tok (think: {} · code: {}, {})",
+                t.completion_tokens,
+                t.reasoning_chunks,
+                t.answer_chunks,
+                t.answer_share_pct
+                    .map(|p| format!("{p:.0}% code"))
+                    .unwrap_or_else(|| "--".into()),
+            ),
+            GOLD,
+        ),
+        kv_line(
+            "Decode Throughput",
+            &format!(
+                "{} tok/s | 1s-pk {} | 3s-pk {}",
+                t.decode_tok_s
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+                t.peak_1s_tok_s
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+                t.peak_3s_tok_s
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+            ),
+            GREEN,
+        ),
+        kv_line(
+            "Content-Only Rate",
+            &format!(
+                "{} tok/s (1s-pk {})",
+                t.answer_decode_tok_s
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+                t.answer_peak_1s_tok_s
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+            ),
+            CYAN,
+        ),
+        kv_line(
+            "Raw Forward Cadence",
+            &format!(
+                "{} steps/s (pk {}) | MTP {} | {} tok/stp",
+                t.verify_steps_per_sec
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+                t.peak_1s_verify_steps_per_sec
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+                t.mtp_acceptance_rate
+                    .map(|v| format!("{:.1}%", v * 100.0))
+                    .unwrap_or_else(|| "--".into()),
+                t.tokens_per_verify_step
+                    .map(|v| format!("{v:.2}"))
+                    .unwrap_or_else(|| "--".into()),
+            ),
+            AMBER,
+        ),
+        kv_line(
+            "Weight Bandwidth",
+            &t.effective_weight_bandwidth_gb_s
+                .map(|bw| format!("{bw:.1} GB/s"))
+                .unwrap_or_else(|| "--".into()),
+            PURPLE,
+        ),
+        kv_line(
+            "TTFT / TTFA",
+            &format!(
+                "{} / {}",
+                t.ttft_ms
+                    .map(|v| format!("{v:.0} ms"))
+                    .unwrap_or_else(|| "--".into()),
+                t.ttfa_ms
+                    .map(|v| format!("{v:.0} ms"))
+                    .unwrap_or_else(|| "--".into()),
+            ),
+            TEXT,
+        ),
+        kv_line(
+            "ITL (p50/p95/p99/max)",
+            &format!(
+                "{:.1} / {:.1} / {:.1} / {:.1} ms",
+                t.itl_ms.p50, t.itl_ms.p95, t.itl_ms.p99, t.itl_ms.max
+            ),
+            if t.itl_ms.max >= 400.0 { AMBER } else { TEXT },
+        ),
+    ];
+    frame.render_widget(
+        Paragraph::new(left_lines).block(panel_block("Tetris Generation Telemetry (Unbounded)")),
+        cols[0],
+    );
+
+    let check_badge = |ok: bool, label: &str| {
+        Span::styled(
+            format!(" {} {label}  ", if ok { "✓" } else { "✗" }),
+            Style::default()
+                .fg(if ok { GREEN } else { RED })
+                .add_modifier(Modifier::BOLD),
+        )
+    };
+    let mut right_lines = vec![
+        Line::from(vec![
+            check_badge(t.has_html_doc, "HTML5 Doc"),
+            check_badge(t.has_canvas_or_svg, "Canvas/SVG"),
+            check_badge(t.has_web_audio, "Web Audio"),
+            check_badge(t.has_game_loop, "Game Loop"),
+            check_badge(t.hygiene_clean, "Hygiene"),
+        ]),
+        Line::from(""),
+        kv_line(
+            "HTML Size",
+            &format!("{:.1} KB ({} bytes)", t.html_bytes as f64 / 1024.0, t.html_bytes),
+            CYAN,
+        ),
+        kv_line(
+            "Saved Game File",
+            t.saved_html_path
+                .as_deref()
+                .unwrap_or("(no complete HTML document extracted)"),
+            if t.saved_html_path.is_some() { GREEN } else { AMBER },
+        ),
+    ];
+    if t.saved_html_path.is_some() {
+        right_lines.push(Line::from(Span::styled(
+            "  ▶ Press 'o' to launch this Tetris game straight in your browser!",
+            Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
+        )));
+    }
+    if let Some(ref err) = t.error {
+        right_lines.push(kv_line("Error", err, RED));
+    }
+    if !t.preview_lines.is_empty() {
+        right_lines.push(Line::from(""));
+        right_lines.push(Line::from(Span::styled(
+            "Extracted HTML Preview:",
+            Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+        )));
+        for line in t.preview_lines.iter().take(6) {
+            right_lines.push(Line::from(Span::styled(
+                format!("  {line}"),
+                Style::default().fg(MUTED),
+            )));
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(right_lines)
+            .wrap(Wrap { trim: false })
+            .block(panel_block("Playable Artifact & Quality Checks")),
+        cols[1],
+    );
+}
+
 fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
-    let keys = Line::from(vec![
-        key_hint("1-7/←→", "Tab"),
+    let has_tetris_html = app
+        .current_view()
+        .tetris_result
+        .as_ref()
+        .is_some_and(|t| t.saved_html_path.is_some());
+    let mut spans = vec![
+        key_hint("1-8/←→", "Tab"),
         key_hint("[/]", "Srv"),
         key_hint("+", "Add"),
         key_hint("r", "Run"),
-        key_hint("s/p/e/m", "Suite"),
+        key_hint("s/p/e/m/g", "Suite"),
         key_hint("k", "Prof"),
         key_hint("t", "Think"),
         key_hint("a", match app.run_config.agg_mode {
@@ -2028,9 +2269,13 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
         key_hint("u", "Upd"),
         key_hint("y", "Discord"),
         key_hint("w", "Save"),
-        key_hint("c", if app.any_running() { "Stop" } else { "Idle" }),
-        key_hint("q", "Quit"),
-    ]);
+    ];
+    if has_tetris_html {
+        spans.push(key_hint("o", "Play"));
+    }
+    spans.push(key_hint("c", if app.any_running() { "Stop" } else { "Idle" }));
+    spans.push(key_hint("q", "Quit"));
+    let keys = Line::from(spans);
     let block = Block::default()
         .borders(Borders::TOP)
         .border_style(Style::default().fg(BORDER))
@@ -2597,6 +2842,7 @@ mod screenshot_gen {
             decode_cells,
             decode_tps_history: vec![51, 85, 133, 188, 57, 98, 162, 235, 59, 107, 178, 256],
             mixed_result: None,
+            tetris_result: None,
             live_topology: Some(local_topo),
             live_metrics: inst0.initial_metrics.clone(),
             last_report: None,

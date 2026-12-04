@@ -303,6 +303,31 @@ async fn cmd_run(cli: &Cli, suites: Vec<SuiteKind>) -> Result<()> {
                 m.peak_pending
             );
         }
+        SuiteEvent::TetrisFinished(t) => {
+            println!(
+                "  [TETR] {} tok in {:.1}s | dec={} (1s-pk={}) | raw={} steps/s | MTP={} | finish={} | HTML={} Canvas={} Audio={} | {}",
+                t.completion_tokens,
+                t.wall_s,
+                t.decode_tok_s
+                    .map(|v| format!("{v:.1} t/s"))
+                    .unwrap_or_else(|| "--".into()),
+                t.answer_peak_1s_tok_s
+                    .or(t.peak_1s_tok_s)
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+                t.verify_steps_per_sec
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+                t.mtp_acceptance_rate
+                    .map(|v| format!("{:.0}%", v * 100.0))
+                    .unwrap_or_else(|| "--".into()),
+                t.finish_reason.as_deref().unwrap_or("?"),
+                if t.has_html_doc { "OK" } else { "NO" },
+                if t.has_canvas_or_svg { "OK" } else { "NO" },
+                if t.has_web_audio { "OK" } else { "NO" },
+                t.saved_html_path.as_deref().unwrap_or("(not saved)"),
+            );
+        }
         SuiteEvent::LiveTick(_) | SuiteEvent::TopologySample(_) | SuiteEvent::Finished(_) => {}
     });
 

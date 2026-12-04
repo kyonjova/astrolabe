@@ -228,6 +228,24 @@ pub fn smoke_json_schema() -> Value {
     })
 }
 
+/// Returns a cache-busted `(system, user)` prompt pair for the unbounded Tetris one-shot benchmark.
+/// `run_nonce` sits at char 0 of `system` so repeated runs never hit GPU/Selene prefix caches.
+pub fn tetris_prompts(run_nonce: u64) -> (String, String) {
+    let system = format!(
+        "[run:{run_nonce:016x}] You are a master creative coder and game engineer. \
+         Produce complete, polished, self-contained HTML5 applications with zero placeholders or truncation."
+    );
+    let user = "Recreate Tetris as a complete, self-contained single-file HTML5 game (`<!DOCTYPE html>`) \
+         with stunning visuals (glowing neon/celestial aesthetics, smooth piece motion, line-clear particle bursts, \
+         ghost piece preview, hold queue, next-piece queue, combo & level popups, and subtle screen shake) \
+         and synthesized Web Audio API music and sound effects (a catchy classic Korobeiniki-inspired chiptune loop \
+         plus rotate, move, hard-drop, line-clear, and game-over SFX with a mute toggle). \
+         Include responsive keyboard controls (arrows, space hard drop, C/Shift hold, P pause, M mute) and score/level/lines HUD. \
+         Output the entire working HTML file with no placeholders or omissions."
+        .to_string();
+    (system, user)
+}
+
 /// Returns a tiny valid 8x8 solid-red PNG encoded as a data URI for optional vision smoke tests.
 pub fn tiny_red_png_data_uri() -> String {
     // Pre-encoded valid 1x1 red PNG (68 bytes) — zero external image dependencies.

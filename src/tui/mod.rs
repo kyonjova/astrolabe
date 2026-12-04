@@ -25,7 +25,7 @@ use crate::discovery::{DiscoveryOptions, discover_instances};
 use crate::models::{
     AstrolabeReport, ClusterTopology, DecodeCellResult, DeepContextDecodePoint, DiscoveredInstance,
     HeliosMetrics, LiveSnapshot, MixedSuiteResult, PrefillPointResult, PrefixCacheCheckResult,
-    SmokeCheckResult,
+    SmokeCheckResult, TetrisSuiteResult,
 };
 use crate::suites::{SuiteEvent, run_all_suites};
 
@@ -38,10 +38,11 @@ pub enum Tab {
     Mixed,
     Topology,
     Compare,
+    Tetris,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 8] = [
         Tab::Overview,
         Tab::Smoke,
         Tab::Prefill,
@@ -49,6 +50,7 @@ impl Tab {
         Tab::Mixed,
         Tab::Topology,
         Tab::Compare,
+        Tab::Tetris,
     ];
 
     pub fn index(self) -> usize {
@@ -64,6 +66,7 @@ impl Tab {
             Self::Mixed => "Mixed",
             Self::Topology => "Topology",
             Self::Compare => "Compare",
+            Self::Tetris => "Tetris",
         }
     }
 
@@ -87,6 +90,7 @@ pub struct InstanceViewState {
     pub decode_cells: Vec<DecodeCellResult>,
     pub decode_tps_history: Vec<u64>,
     pub mixed_result: Option<MixedSuiteResult>,
+    pub tetris_result: Option<TetrisSuiteResult>,
     pub live_topology: Option<ClusterTopology>,
     pub live_metrics: Option<HeliosMetrics>,
     pub last_report: Option<AstrolabeReport>,
@@ -502,6 +506,23 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                             ));
                             view.mixed_result = Some(m);
                         }
+                        SuiteEvent::TetrisFinished(t) => {
+                            view.push_log(format!(
+                                "Tetris: {} tok in {:.1}s ({} tok/s, finish={}, HTML={}, Audio={})",
+                                t.completion_tokens,
+                                t.wall_s,
+                                t.decode_tok_s
+                                    .map(|v| format!("{v:.1}"))
+                                    .unwrap_or_else(|| "--".into()),
+                                t.finish_reason.as_deref().unwrap_or("--"),
+                                if t.has_html_doc { "OK" } else { "NO" },
+                                if t.has_web_audio { "OK" } else { "NO" },
+                            ));
+                            if let Some(ref p) = t.saved_html_path {
+                                view.push_log(format!("Saved playable Tetris -> {p} (press 'o' to open)"));
+                            }
+                            view.tetris_result = Some(*t);
+                        }
                         SuiteEvent::TopologySample(t) => {
                             view.live_topology = Some(t);
                         }
@@ -613,6 +634,7 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                 KeyCode::Char('5') => app.active_tab = Tab::Mixed,
                 KeyCode::Char('6') => app.active_tab = Tab::Topology,
                 KeyCode::Char('7') => app.active_tab = Tab::Compare,
+                KeyCode::Char('8') => app.active_tab = Tab::Tetris,
                 // `[` / `]` switch servers from ANY tab!
                 KeyCode::Char('[') => {
                     if !app.instances.is_empty() && app.selected_idx > 0 {
@@ -877,6 +899,38 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                     app.active_tab = Tab::Mixed;
                     start_suite_run(&cli, &mut app, vec![SuiteKind::Mixed], &tx, &mut active_cancel);
                 }
+                KeyCode::Char('g') if !app.any_running() => {
+                    app.active_tab = Tab::Tetris;
+                    start_suite_run(&cli, &mut app, vec![SuiteKind::Tetris], &tx, &mut active_cancel);
+                }
+                KeyCode::Char('o') => {
+                    let html_path = app
+                        .current_view()
+                        .tetris_result
+                        .as_ref()
+                        .and_then(|t| t.saved_html_path.clone());
+                    if let Some(path) = html_path {
+                        match crate::suites::tetris::open_in_browser(&path) {
+                            Ok(opener) => {
+                                let msg = format!("Opened Tetris in browser via {opener}: {path}");
+                                if let Some(url) = app.selected_url().map(str::to_owned) {
+                                    let v = app.view_for_url_mut(&url);
+                                    v.status_message = msg.clone();
+                                    v.push_log(msg);
+                                } else {
+                                    app.push_global_log(msg);
+                                }
+                            }
+                            Err(e) => {
+                                app.push_selected_log(format!("ERR Failed to open Tetris: {e}"));
+                            }
+                        }
+                    } else {
+                        app.push_selected_log(
+                            "No saved Tetris HTML yet — press 'g' to run the Tetris benchmark first.",
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -1038,6 +1092,9 @@ fn start_suite_run(
         }
         if cfg.suites.contains(&SuiteKind::Mixed) {
             view.mixed_result = None;
+        }
+        if cfg.suites.contains(&SuiteKind::Tetris) {
+            view.tetris_result = None;
         }
         view.errors.clear();
         view.live = None;

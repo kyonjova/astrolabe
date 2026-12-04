@@ -116,12 +116,13 @@ Standard LLM benchmark scripts often get fooled by silent prefix-cache hits, col
 
 | Key | Action |
 | :--- | :--- |
-| **`1`–`7`**, **`←`/`→`**, **`Tab`** | Switch between Overview, Smoke, Prefill, Decode, Mixed, Topology, and Compare tabs |
+| **`1`–`8`**, **`←`/`→`**, **`Tab`** | Switch between Overview, Smoke, Prefill, Decode, Mixed, Topology, Compare, and Tetris tabs |
 | **`[`** / **`]`** (or **`↑`/`↓`** on Overview) | Switch between discovered Flare servers (each keeps isolated live stats & results) |
 | **`+`** | Add & save a remote server URL (e.g. `gracie:8000` → `~/.config/astrolabe/servers.txt`) |
 | **`↑`** / **`↓`** (on Smoke / Prefill / Decode) | Scroll tables manually (returns to live auto-tail at the bottom) |
 | **`r`** | Run **all** suites (`Smoke → Prefill → Decode → Mixed`) on the selected server |
-| **`s`** / **`p`** / **`e`** / **`m`** | Run an individual suite: **S**moke, **P**refill, D**e**code, or **M**ixed |
+| **`s`** / **`p`** / **`e`** / **`m`** / **`g`** | Run an individual suite: **S**moke, **P**refill, D**e**code, **M**ixed, or **g** (unbounded **Tetris**) |
+| **`o`** | Open the generated Tetris HTML5 game straight in your browser |
 | **`k`** | Cycle benchmark profile (`Quick` → `C1` → `Standard` → `Full`) |
 | **`t`** | Cycle thinking mode (`auto64` → `uncap` → `no-think`) |
 | **`a`** | Live-toggle aggregate decode window (`AGG:OVL` overlap ↔ `AGG:SUS` sustained) |
@@ -187,7 +188,10 @@ astrolabe tui --baseline baseline.json
 astrolabe discord baseline.json --copy
 astrolabe discord baseline.json --agg-mode sustained
 
-# 8. Self-update to the latest GitHub Release
+# 8. Run the unbounded one-shot Tetris visuals + Web Audio benchmark (saves playable HTML)
+astrolabe run --suites tetris
+
+# 9. Self-update to the latest GitHub Release
 astrolabe update
 ```
 

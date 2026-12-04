@@ -8,7 +8,7 @@ use crate::cli::RunConfig;
 use crate::models::{
     AstrolabeReport, ClusterTopology, DecodeCellResult, DeepContextDecodePoint, DiscoveredInstance,
     MixedSuiteResult, PrefillPointResult, PrefixCacheCheckResult, SmokeCheckResult,
-    TelemetrySummary,
+    TelemetrySummary, TetrisSuiteResult,
 };
 
 const DISCORD_MAX_CHARS: usize = 1980;
@@ -26,6 +26,7 @@ pub struct DiscordSummaryInput<'a> {
     pub deep_context: &'a [DeepContextDecodePoint],
     pub decode_cells: &'a [DecodeCellResult],
     pub mixed: Option<&'a MixedSuiteResult>,
+    pub tetris: Option<&'a TetrisSuiteResult>,
 }
 
 pub fn format_from_report(report: &AstrolabeReport) -> String {
@@ -68,6 +69,7 @@ pub fn format_from_report(report: &AstrolabeReport) -> String {
         deep_context: deep,
         decode_cells: decode,
         mixed: report.mixed.as_ref(),
+        tetris: report.tetris.as_ref(),
     })
 }
 
@@ -113,6 +115,7 @@ pub fn format_from_live(
         deep_context: deep,
         decode_cells: &view.decode_cells,
         mixed: view.mixed_result.as_ref(),
+        tetris: view.tetris_result.as_ref(),
     })
 }
 
@@ -224,6 +227,17 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
             best_agg.concurrency,
             best_agg.agg_for_mode(agg_mode),
             pk1.map(|v| format!("{v:.1}")).unwrap_or_else(|| "--".into()),
+        ));
+    }
+    if let Some(t) = inp.tetris
+        && t.ok
+    {
+        pills.push(format!(
+            "**Tetris** `{} tok` *({} t/s)*",
+            fmt_int_commas(t.completion_tokens),
+            t.decode_tok_s
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_else(|| "--".into()),
         ));
     }
     if !pills.is_empty() {
@@ -520,6 +534,38 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         ));
     }
 
+    // 4. Unbounded Tetris one-shot coding benchmark
+    if let Some(t) = inp.tetris {
+        if !table.is_empty() {
+            table.push('\n');
+        }
+        table.push_str("TETRIS · unbounded\n");
+        table.push_str(SECTION_RULE);
+        table.push('\n');
+        table.push_str(&format!(
+            "{} tok in {:.1}s · {} t/s ({} pk) · {} stp/s\nMTP {} · finish {} · HTML {} · Canvas {} · Audio {}\n",
+            fmt_int_commas(t.completion_tokens),
+            t.wall_s,
+            t.decode_tok_s
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_else(|| "--".into()),
+            t.answer_peak_1s_tok_s
+                .or(t.peak_1s_tok_s)
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_else(|| "--".into()),
+            t.verify_steps_per_sec
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_else(|| "--".into()),
+            t.mtp_acceptance_rate
+                .map(|v| format!("{:.0}%", v * 100.0))
+                .unwrap_or_else(|| "--".into()),
+            t.finish_reason.as_deref().unwrap_or("--"),
+            if t.has_html_doc { "✓" } else { "✗" },
+            if t.has_canvas_or_svg { "✓" } else { "✗" },
+            if t.has_web_audio { "✓" } else { "✗" },
+        ));
+    }
+
     if !table.is_empty() {
         out.push_str("```text\n");
         out.push_str(table.trim_end());
@@ -766,6 +812,7 @@ mod tests {
             deep_context: &[],
             decode_cells: &[],
             mixed: None,
+            tetris: None,
         });
         assert!(out.contains("Astrolabe"));
         assert!(out.contains("Inkling-2-Mini"));
@@ -847,6 +894,7 @@ mod tests {
             deep_context: &[],
             decode_cells: &[],
             mixed: None,
+            tetris: None,
         });
         assert!(out.contains("**Prefill** `3,251 t/s`"));
         assert!(out.contains("16385"));

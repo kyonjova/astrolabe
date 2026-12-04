@@ -262,7 +262,7 @@ pub async fn run_smoke_suite(
                         "content": "{\"site\":\"Mauna Kea\",\"temp_c\":2.4,\"seeing_arcsec\":0.45}"
                     }),
                 ],
-                max_tokens: 96,
+                max_tokens: Some(96),
                 temperature: 0.0,
                 seed: Some(seed),
                 stream: false,
@@ -558,7 +558,7 @@ pub async fn run_smoke_suite(
                         {"type": "image_url", "image_url": {"url": png}}
                     ]
                 })],
-                max_tokens: 32,
+                max_tokens: Some(32),
                 temperature: 0.0,
                 seed: Some(seed),
                 stream: false,
