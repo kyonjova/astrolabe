@@ -74,9 +74,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub c1_decode_tokens: Option<usize>,
 
-    /// Sampling temperature for decode benchmarks (0.0 = deterministic greedy for repeatable A/B runs).
-    #[arg(long, default_value_t = 0.0, global = true)]
-    pub decode_temperature: f64,
+    /// Sampling temperature override for decode benchmarks.
+    /// Omit to use the server's model-card reference temperature (recommended for Flare).
+    #[arg(long, global = true)]
+    pub decode_temperature: Option<f64>,
 
     /// Disable model thinking/reasoning during decode benchmarks (`enable_thinking=false` / `reasoning_effort=none`).
     #[arg(long, default_value_t = false, global = true)]
@@ -232,7 +233,7 @@ pub struct RunConfig {
     #[serde(default)]
     pub c1_decode_tokens: usize,
     #[serde(default)]
-    pub decode_temperature: f64,
+    pub decode_temperature: Option<f64>,
     #[serde(default)]
     pub no_thinking: bool,
     #[serde(default)]
@@ -286,16 +287,7 @@ impl RunConfig {
             }
         });
 
-        let expanded_suites = if suites.is_empty() || suites.contains(&SuiteKind::All) {
-            vec![
-                SuiteKind::Smoke,
-                SuiteKind::Prefill,
-                SuiteKind::Decode,
-                SuiteKind::Mixed,
-            ]
-        } else {
-            suites
-        };
+        let expanded_suites = Self::expand_suites(cli.profile, suites);
 
         Self {
             seed: cli.seed,
@@ -313,6 +305,18 @@ impl RunConfig {
             save_trace: cli.save_trace.clone(),
             replay_trace: cli.replay_trace.clone(),
             json_out: cli.json_out.clone(),
+        }
+    }
+
+    pub fn expand_suites(profile: Profile, suites: Vec<SuiteKind>) -> Vec<SuiteKind> {
+        if suites.is_empty() || suites.contains(&SuiteKind::All) {
+            let mut out = vec![SuiteKind::Smoke, SuiteKind::Prefill, SuiteKind::Decode];
+            if profile != Profile::C1 {
+                out.push(SuiteKind::Mixed);
+            }
+            out
+        } else {
+            suites
         }
     }
 
@@ -342,4 +346,24 @@ fn default_concurrency_levels(profile: Profile, max_c: usize) -> Vec<usize> {
     levels.sort_unstable();
     levels.dedup();
     levels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c1_profile_skips_mixed_by_default_but_allows_explicit() {
+        let c1_all = RunConfig::expand_suites(Profile::C1, vec![SuiteKind::All]);
+        assert!(!c1_all.contains(&SuiteKind::Mixed));
+        assert!(c1_all.contains(&SuiteKind::Smoke));
+        assert!(c1_all.contains(&SuiteKind::Prefill));
+        assert!(c1_all.contains(&SuiteKind::Decode));
+
+        let c1_explicit = RunConfig::expand_suites(Profile::C1, vec![SuiteKind::Mixed]);
+        assert_eq!(c1_explicit, vec![SuiteKind::Mixed]);
+
+        let std_all = RunConfig::expand_suites(Profile::Standard, vec![SuiteKind::All]);
+        assert!(std_all.contains(&SuiteKind::Mixed));
+    }
 }

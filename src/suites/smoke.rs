@@ -38,7 +38,7 @@ pub async fn run_smoke_suite(
             model: model.id.clone(),
             prompt: "The capital of France is".into(),
             max_tokens: 16,
-            temperature: 0.0,
+            temperature: None,
             seed: Some(seed),
             stream,
             stop: None,
@@ -131,7 +131,7 @@ pub async fn run_smoke_suite(
             messages: vec![json!({"role": "user", "content": "Say hello in three words."})],
             system: Some("You are a concise observatory assistant.".into()),
             max_tokens: 48,
-            temperature: 0.0,
+            temperature: None,
             stream,
             stop_sequences: None,
             tools: None,
@@ -202,7 +202,7 @@ pub async fn run_smoke_suite(
             model: model.id.clone(),
             input: "Name one bright star in Orion.".into(),
             max_output_tokens: 48,
-            temperature: 0.0,
+            temperature: None,
             stream: true,
         };
         let obs = client.responses(&req, Some(cancel)).await;
@@ -263,7 +263,7 @@ pub async fn run_smoke_suite(
                     }),
                 ],
                 max_tokens: Some(96),
-                temperature: 0.0,
+                temperature: None,
                 seed: Some(seed),
                 stream: false,
                 stop: None,
@@ -333,7 +333,7 @@ pub async fn run_smoke_suite(
             })],
             system: None,
             max_tokens: 160,
-            temperature: 0.0,
+            temperature: None,
             stream: false,
             stop_sequences: None,
             tools: Some(vec![prompts::anthropic_weather_tool()]),
@@ -447,7 +447,7 @@ pub async fn run_smoke_suite(
             32,
         );
         req_a.stream = false;
-        req_a.temperature = 0.0;
+        req_a.temperature = None;
         req_a.seed = Some(seed);
         if model.allow_logprobs {
             req_a.logprobs = Some(model.max_top_logprobs.unwrap_or(2).min(2));
@@ -489,7 +489,7 @@ pub async fn run_smoke_suite(
         push(
             &mut checks,
             SmokeCheckResult {
-                name: "Greedy Determinism & Logprobs".into(),
+                name: "Seed Determinism & Logprobs".into(),
                 protocol: Some(ApiProtocol::ChatCompletions),
                 passed: both_ok,
                 skipped: false,
@@ -559,7 +559,7 @@ pub async fn run_smoke_suite(
                     ]
                 })],
                 max_tokens: Some(32),
-                temperature: 0.0,
+                temperature: None,
                 seed: Some(seed),
                 stream: false,
                 stop: None,

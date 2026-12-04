@@ -17,7 +17,7 @@ use crate::suites::SuiteEvent;
 pub struct DecodeOptions {
     pub c1_decode_tokens: usize,
     pub batched_decode_tokens: usize,
-    pub temperature: f64,
+    pub temperature: Option<f64>,
     pub no_thinking: bool,
     pub thinking_budget: Option<u32>,
     pub agg_mode: AggMode,

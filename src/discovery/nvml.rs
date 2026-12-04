@@ -240,7 +240,7 @@ pub fn sample_local_gpus(
                 .unwrap_or_default();
 
             let mut used_by_flare = false;
-            if let (Some(pid), Some(f)) = (flare_pid, get_procs.as_ref()) {
+            if let Some(f) = get_procs.as_ref() {
                 let mut cap: c_uint = 32;
                 let mut infos = vec![
                     NvmlProcessInfo {
@@ -254,7 +254,11 @@ pub fn sample_local_gpus(
                 let rc = f(dev, &mut cap, infos.as_mut_ptr());
                 if rc == NVML_SUCCESS || rc == NVML_ERROR_INSUFFICIENT_SIZE {
                     let n = (cap as usize).min(infos.len());
-                    if infos[..n].iter().any(|p| p.pid == pid) {
+                    let matched_exact =
+                        flare_pid.is_some_and(|pid| infos[..n].iter().any(|p| p.pid == pid));
+                    let matched_cmdline =
+                        !matched_exact && infos[..n].iter().any(|p| proc_cmdline_is_flare(p.pid));
+                    if matched_exact || matched_cmdline {
                         used_by_flare = true;
                         any_pid_match = true;
                     }
@@ -307,6 +311,14 @@ pub fn sample_local_gpus(
 
         Ok(gpus)
     }
+}
+
+fn proc_cmdline_is_flare(pid: u32) -> bool {
+    let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    let lower = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+    (lower.contains("flare") || lower.contains("helios")) && !lower.contains("astrolabe")
 }
 
 fn parse_device_filter(raw: Option<&str>) -> HashSet<String> {

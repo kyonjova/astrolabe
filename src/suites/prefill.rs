@@ -94,7 +94,7 @@ pub async fn run_prefill_suite(
                 "content": format!("{run_nonce:016x}-{salt:016x}-{idx} cold prefill session")
             }),
         );
-        req.temperature = 0.0;
+        req.temperature = None;
         req.seed = Some(seed.wrapping_add(idx as u64));
         req.stream = true;
 
@@ -318,7 +318,7 @@ async fn run_prefix_cache_check(
             json!({"role": "user", "content": "Acknowledge receipt in five words."}),
         ],
         max_tokens: Some(24),
-        temperature: 0.0,
+        temperature: None,
         seed: Some(seed),
         stream: true,
         stop: None,
@@ -340,7 +340,7 @@ async fn run_prefix_cache_check(
             json!({"role": "user", "content": "Now quote the CANONICAL CALIBRATION CODE from the system log."}),
         ],
         max_tokens: Some(32),
-        temperature: 0.0,
+        temperature: None,
         seed: Some(seed),
         stream: true,
         stop: None,
@@ -368,7 +368,7 @@ async fn run_prefix_cache_check(
             json!({"role": "user", "content": "Give a one-sentence summary of the log style."}),
         ],
         max_tokens: Some(40),
-        temperature: 0.0,
+        temperature: None,
         seed: Some(seed),
         stream: true,
         stop: None,
@@ -457,7 +457,7 @@ async fn run_deep_context_decode_curve(
         }
         let t0 = Instant::now();
         let mut req = ChatRequest::simple(&model.id, prompt.text, decode_len);
-        req.temperature = 0.0;
+        req.temperature = None;
         req.seed = Some(seed + 100 + i as u64);
         req.stream = true;
 

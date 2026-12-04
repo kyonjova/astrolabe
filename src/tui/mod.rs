@@ -1063,16 +1063,7 @@ fn start_suite_run(
     };
 
     let mut cfg = app.run_config.clone();
-    cfg.suites = if suites.contains(&SuiteKind::All) {
-        vec![
-            SuiteKind::Smoke,
-            SuiteKind::Prefill,
-            SuiteKind::Decode,
-            SuiteKind::Mixed,
-        ]
-    } else {
-        suites
-    };
+    cfg.suites = RunConfig::expand_suites(cfg.profile, suites);
 
     let url = inst.base_url.clone();
     reset_scrolls(app);

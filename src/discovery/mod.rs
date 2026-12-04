@@ -226,18 +226,74 @@ pub async fn discover_instances(opts: &DiscoveryOptions) -> Vec<DiscoveredInstan
     instances
 }
 
+fn extract_url_host(url: &str) -> Option<&str> {
+    let without_scheme = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .unwrap_or(url);
+    let authority = without_scheme.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return None;
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().filter(|s| !s.is_empty())
+    } else {
+        authority.split(':').next().filter(|s| !s.is_empty())
+    }
+}
+
+fn orbit_owns_candidate(
+    cand: &CandidateBuilder,
+    hostname: &str,
+    is_local: bool,
+    ot: &ClusterTopology,
+    opts: &DiscoveryOptions,
+) -> bool {
+    // An idle or unreachable `~/.config/flare/orbit.toml` must never hijack standalone
+    // `flare run` hardware telemetry (local NVML or remote SSH NVML).
+    let active = ot.active_flare_gpus();
+    if active.is_empty() {
+        return false;
+    }
+
+    // Explicit Orbit CLI selection always wins when Orbit reports active GPUs.
+    if opts.orbit_config.is_some() || opts.cluster.is_some() || opts.group.is_some() {
+        return true;
+    }
+
+    if cand.sources.contains(&DiscoverySource::Orbit) {
+        return true;
+    }
+
+    let cand_host = extract_url_host(&cand.url);
+    ot.hosts.iter().any(|h| {
+        if !h.gpus.iter().any(|g| g.used_by_flare) {
+            return false;
+        }
+        if is_local {
+            return h.host.eq_ignore_ascii_case(hostname);
+        }
+        if let Some(target) = cand_host {
+            if h.host.eq_ignore_ascii_case(target) {
+                return true;
+            }
+            if let Some(ref addr) = h.address {
+                let addr_host = addr.split(':').next().unwrap_or(addr);
+                if addr_host.eq_ignore_ascii_case(target) {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+}
+
 async fn resolve_topology(
     cand: &CandidateBuilder,
     hostname: &str,
     orbit_topology: Option<&ClusterTopology>,
     opts: &DiscoveryOptions,
 ) -> (ClusterTopology, Option<String>) {
-    if let Some(ot) = orbit_topology
-        && !ot.hosts.is_empty()
-    {
-        return (ot.clone(), None);
-    }
-
     let mdns_is_self = cand.mdns.as_ref().is_some_and(|adv| {
         let srv = adv.srv_target.trim().trim_end_matches('.');
         let short = srv.strip_suffix(".local").unwrap_or(srv);
@@ -248,6 +304,12 @@ async fn resolve_topology(
         || cand.url.contains("127.0.0.1")
         || cand.url.contains("localhost")
         || cand.url.contains("[::1]");
+
+    if let Some(ot) = orbit_topology
+        && orbit_owns_candidate(cand, hostname, is_local, ot, opts)
+    {
+        return (ot.clone(), None);
+    }
 
     if is_local {
         let topo = match nvml::sample_local_gpus(
@@ -684,4 +746,75 @@ pub fn format_gpu_summary(g: &GpuTelemetry) -> String {
         "{}:gpu{} {} {} ({}) {util} {temp} {clk} {pwr}{thr}",
         g.host, g.index, role, g.name, g.revision
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_gpu(host: &str, used_by_flare: bool) -> GpuTelemetry {
+        GpuTelemetry {
+            host: host.into(),
+            index: 0,
+            uuid: format!("GPU-{host}-0"),
+            name: "NVIDIA GB300".into(),
+            revision: "gb300".into(),
+            used_by_flare,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn idle_orbit_toml_does_not_hijack_local_or_remote() {
+        let mut cand = CandidateBuilder::new("http://127.0.0.1:8000".into());
+        cand.sources.push(DiscoverySource::Manual);
+        let idle_orbit = ClusterTopology {
+            mode: "orbit".into(),
+            cluster_name: Some("lab".into()),
+            group_name: None,
+            group_id: None,
+            hosts: vec![HostTopology {
+                host: "volta".into(),
+                address: Some("192.168.1.50:9090".into()),
+                source: "orbit".into(),
+                reachable: false,
+                error: Some("connection refused".into()),
+                gpus: Vec::new(),
+            }],
+        };
+        let opts = DiscoveryOptions::default();
+        assert!(!orbit_owns_candidate(&cand, "volta", true, &idle_orbit, &opts));
+    }
+
+    #[test]
+    fn active_orbit_on_other_host_does_not_hijack_local_standalone() {
+        let mut cand = CandidateBuilder::new("http://127.0.0.1:8000".into());
+        cand.sources.push(DiscoverySource::Manual);
+        let remote_orbit = ClusterTopology {
+            mode: "orbit".into(),
+            cluster_name: Some("lab".into()),
+            group_name: Some("grp0".into()),
+            group_id: Some("id0".into()),
+            hosts: vec![HostTopology {
+                host: "gracie".into(),
+                address: Some("192.168.1.99:9090".into()),
+                source: "orbit".into(),
+                reachable: true,
+                error: None,
+                gpus: vec![mk_gpu("gracie", true)],
+            }],
+        };
+        let opts = DiscoveryOptions::default();
+        assert!(!orbit_owns_candidate(&cand, "volta", true, &remote_orbit, &opts));
+
+        let mut remote_cand = CandidateBuilder::new("http://gracie:8000".into());
+        remote_cand.sources.push(DiscoverySource::Manual);
+        assert!(orbit_owns_candidate(
+            &remote_cand,
+            "volta",
+            false,
+            &remote_orbit,
+            &opts
+        ));
+    }
 }

@@ -55,6 +55,25 @@ pub fn compare_reports(base: &AstrolabeReport, cand: &AstrolabeReport) -> Compar
             base_model, cand_model
         ));
     }
+    let base_temp = base
+        .provenance
+        .model
+        .as_ref()
+        .and_then(|m| m.resolve_temperature(base.provenance.config.decode_temperature).effective)
+        .or(base.provenance.config.decode_temperature);
+    let cand_temp = cand
+        .provenance
+        .model
+        .as_ref()
+        .and_then(|m| m.resolve_temperature(cand.provenance.config.decode_temperature).effective)
+        .or(cand.provenance.config.decode_temperature);
+    if let (Some(bt), Some(ct)) = (base_temp, cand_temp)
+        && (bt - ct).abs() > 1e-6
+    {
+        warnings.push(format!(
+            "Effective temperature mismatch: baseline=T={bt:.2} vs candidate=T={ct:.2}"
+        ));
+    }
     if base.telemetry.any_throttled {
         warnings.push(format!(
             "Baseline run experienced GPU throttling: {}",

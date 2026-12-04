@@ -912,6 +912,12 @@ fn draw_overview(frame: &mut Frame, area: Rect, app: &AppState) {
             if let Some(mc) = m.max_concurrency {
                 meta_lines.push(kv_line("Max Concurrency", &format!("C{mc}"), CYAN));
             }
+            let eff_temp = m.resolve_temperature(app.run_config.decode_temperature);
+            meta_lines.push(kv_line(
+                "Sampling Temp",
+                &eff_temp.header_label(),
+                if eff_temp.clamped { AMBER } else { CYAN },
+            ));
             meta_lines.push(kv_line(
                 "Modalities / Logprobs",
                 &format!("{} | logprobs={}", m.input_modalities.join(","), m.allow_logprobs),
@@ -2589,6 +2595,9 @@ mod screenshot_gen {
                 thinking_token_budget: None,
                 input_modalities: vec!["text".into(), "image".into()],
                 vocab_size: Some(200_058),
+                default_temperature: Some(1.0),
+                temperature_range: None,
+                has_sampling_ranges: true,
             }),
             initial_metrics: Some(HeliosMetrics {
                 total_pages: 1024,
@@ -2636,6 +2645,9 @@ mod screenshot_gen {
                 thinking_token_budget: None,
                 input_modalities: vec!["text".into()],
                 vocab_size: Some(151_936),
+                default_temperature: Some(0.6),
+                temperature_range: Some((0.0, 2.0)),
+                has_sampling_ranges: true,
             }),
             initial_metrics: Some(HeliosMetrics {
                 total_pages: 4096,
@@ -2909,7 +2921,7 @@ mod screenshot_gen {
                 max_prefill_tokens: 131_072,
                 decode_tokens: 777,
                 c1_decode_tokens: 2025,
-                decode_temperature: 0.0,
+                decode_temperature: None,
                 no_thinking: false,
                 thinking_budget: None,
                 agg_mode: AggMode::Overlap,

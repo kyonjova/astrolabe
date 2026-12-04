@@ -67,6 +67,20 @@ pub async fn run_all_suites(
         ..Default::default()
     });
 
+    // Surface effective sampling temperature & any Helios fixed/clamped range right at run start.
+    let eff_temp = model.resolve_temperature(config.decode_temperature);
+    if eff_temp.clamped {
+        emit(SuiteEvent::Status(format!(
+            "Sampling note: {} (Helios enforces model-card sampling range).",
+            eff_temp.header_label()
+        )));
+    } else if eff_temp.fixed_default {
+        emit(SuiteEvent::Status(format!(
+            "Sampling: {} (model-card reference).",
+            eff_temp.header_label()
+        )));
+    }
+
     // Start background hardware telemetry sampler (Orbit multi-host or local NVML).
     let emit_topo = Arc::clone(&emit);
     let sampler = TelemetrySampler::start(

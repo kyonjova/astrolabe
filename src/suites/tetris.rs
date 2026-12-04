@@ -13,7 +13,7 @@ use crate::suites::SuiteEvent;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TetrisOptions {
-    pub temperature: f64,
+    pub temperature: Option<f64>,
     pub no_thinking: bool,
     /// Only applied when explicitly set by the user (> 0); Tetris defaults to completely unbounded
     /// generation (no max_tokens and no automatic thinking cap) so the model runs to natural EOS.

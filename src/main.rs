@@ -124,8 +124,13 @@ async fn cmd_discover(cli: &Cli, as_json: bool) -> Result<()> {
             i, inst.base_url, inst.healthy, inst.auth_required, inst.sources
         );
         if let Some(ref m) = inst.model {
+            let temp_str = m
+                .resolve_temperature(None)
+                .discover_label()
+                .map(|t| format!("  temp={t}"))
+                .unwrap_or_default();
             println!(
-                "    model={}  max_len={:?}  chunk={:?}  max_c={:?}  modalities={:?}",
+                "    model={}  max_len={:?}  chunk={:?}  max_c={:?}  modalities={:?}{temp_str}",
                 m.id, m.max_model_len, m.prefill_chunk_size, m.max_concurrency, m.input_modalities
             );
         }
@@ -167,8 +172,17 @@ async fn cmd_run(cli: &Cli, suites: Vec<SuiteKind>) -> Result<()> {
     };
 
     let cfg = RunConfig::from_cli(cli, suites);
+    let temp_hdr = inst
+        .model
+        .as_ref()
+        .map(|m| m.resolve_temperature(cfg.decode_temperature).header_label())
+        .unwrap_or_else(|| {
+            cfg.decode_temperature
+                .map(|t| format!("T={t:.2}"))
+                .unwrap_or_else(|| "T=core default".into())
+        });
     println!(
-        "✦ Astrolabe v{} | target={} | model={} | profile={:?} | seed={} | maxC={} | c1={} tok | dec={} tok",
+        "✦ Astrolabe v{} | target={} | model={} | profile={:?} | seed={} | maxC={} | c1={} tok | dec={} tok | {}",
         env!("CARGO_PKG_VERSION"),
         inst.base_url,
         inst.model.as_ref().map(|m| m.id.as_str()).unwrap_or("?"),
@@ -176,7 +190,8 @@ async fn cmd_run(cli: &Cli, suites: Vec<SuiteKind>) -> Result<()> {
         cfg.seed,
         cfg.max_concurrency,
         cfg.decode_tokens_for(1),
-        cfg.decode_tokens
+        cfg.decode_tokens,
+        temp_hdr
     );
 
     let cancel = CancellationToken::new();
@@ -279,8 +294,21 @@ async fn cmd_run(cli: &Cli, suites: Vec<SuiteKind>) -> Result<()> {
             }
         }
         SuiteEvent::MixedFinished(m) => {
+            let req_dec = if m.decode_tok_s.count > 0 {
+                format!(", req={:.1}", m.decode_tok_s.mean)
+            } else {
+                String::new()
+            };
+            let itl_part = if m.itl_ms.count > 0 {
+                format!(
+                    "{:.1}/{:.1}/{:.1}/{:.1}ms",
+                    m.itl_ms.p50, m.itl_ms.p95, m.itl_ms.p99, m.itl_ms.max
+                )
+            } else {
+                "--".into()
+            };
             println!(
-                "  [MIX ] C{} ({} events, sha={}): {:.1} agg ({} 1s-pk) tok/s | raw={} ({} pk) steps/s | ITL p50/p95/p99/max={:.1}/{:.1}/{:.1}/{:.1}ms | ok={}/{} | peak_pending={}",
+                "  [MIX ] C{} ({} events, sha={}): {:.1} agg ({} 1s-pk{req_dec}) tok/s | raw={} ({} pk) steps/s | ITL p50/p95/p99/max={itl_part} | ok={}/{} | peak_pending={}",
                 m.concurrency,
                 m.trace_events_total,
                 &m.trace_sha256[..m.trace_sha256.len().min(10)],
@@ -294,10 +322,6 @@ async fn cmd_run(cli: &Cli, suites: Vec<SuiteKind>) -> Result<()> {
                 m.peak_1s_verify_steps_per_sec
                     .map(|v| format!("{v:.1}"))
                     .unwrap_or_else(|| "--".into()),
-                m.itl_ms.p50,
-                m.itl_ms.p95,
-                m.itl_ms.p99,
-                m.itl_ms.max,
                 m.requests_ok,
                 m.requests_ok + m.requests_failed,
                 m.peak_pending
@@ -612,7 +636,7 @@ mod integration_tests {
             max_prefill_tokens: 2048,
             decode_tokens: 64,
             c1_decode_tokens: 64,
-            decode_temperature: 0.0,
+            decode_temperature: None,
             no_thinking: false,
             thinking_budget: None,
             agg_mode: crate::cli::AggMode::Overlap,

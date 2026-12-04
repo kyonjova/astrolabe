@@ -155,11 +155,143 @@ pub struct ModelInfo {
     pub thinking_token_budget: Option<u32>,
     pub input_modalities: Vec<String>,
     pub vocab_size: Option<usize>,
+    #[serde(default)]
+    pub default_temperature: Option<f64>,
+    #[serde(default)]
+    pub temperature_range: Option<(f64, f64)>,
+    #[serde(default)]
+    pub has_sampling_ranges: bool,
+}
+
+/// Resolved effective sampling temperature after accounting for Helios `sampling_defaults`
+/// and `sampling_ranges` (where a `null` range entry means fixed to the core default).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectiveTemperature {
+    pub requested: Option<f64>,
+    pub effective: Option<f64>,
+    pub fixed_default: bool,
+    pub clamped: bool,
+    pub allowed_range: Option<(f64, f64)>,
+}
+
+fn fmt_temp(v: f64) -> String {
+    let s = format!("{v:.2}");
+    let trimmed = s.trim_end_matches('0');
+    if trimmed.ends_with('.') {
+        format!("{trimmed}0")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+impl EffectiveTemperature {
+    pub fn header_label(&self) -> String {
+        match (self.requested, self.effective) {
+            (Some(req), Some(eff)) if self.clamped && self.fixed_default => {
+                format!(
+                    "T={} (clamped to core default; requested {})",
+                    fmt_temp(eff),
+                    fmt_temp(req)
+                )
+            }
+            (Some(req), Some(eff)) if self.clamped => {
+                if let Some((lo, hi)) = self.allowed_range {
+                    format!(
+                        "T={} (clamped to {}..{}; requested {})",
+                        fmt_temp(eff),
+                        fmt_temp(lo),
+                        fmt_temp(hi),
+                        fmt_temp(req)
+                    )
+                } else {
+                    format!("T={} (clamped; requested {})", fmt_temp(eff), fmt_temp(req))
+                }
+            }
+            (None, Some(eff)) if self.fixed_default => {
+                format!("T={} (core default, fixed)", fmt_temp(eff))
+            }
+            (None, Some(eff)) => format!("T={} (core default)", fmt_temp(eff)),
+            (None, None) => "T=core default".into(),
+            (Some(req), _) => format!("T={}", fmt_temp(req)),
+        }
+    }
+
+    pub fn discord_label(&self) -> Option<String> {
+        match (self.requested, self.effective) {
+            (_, Some(eff)) if self.clamped => Some(format!("T `{}` *(clamped)*", fmt_temp(eff))),
+            (None, Some(eff)) if self.fixed_default => {
+                Some(format!("T `{}` *(fixed)*", fmt_temp(eff)))
+            }
+            (None, Some(eff)) => Some(format!("T `{}`", fmt_temp(eff))),
+            (Some(req), _) => Some(format!("T `{}`", fmt_temp(req))),
+            (None, None) => None,
+        }
+    }
+
+    pub fn discover_label(&self) -> Option<String> {
+        match self.effective {
+            Some(eff) if self.fixed_default => Some(format!("{}(fixed)", fmt_temp(eff))),
+            Some(eff) => {
+                if let Some((lo, hi)) = self.allowed_range {
+                    Some(format!("{}({}..{})", fmt_temp(eff), fmt_temp(lo), fmt_temp(hi)))
+                } else {
+                    Some(fmt_temp(eff))
+                }
+            }
+            None => None,
+        }
+    }
 }
 
 impl ModelInfo {
     pub fn supports_vision(&self) -> bool {
         self.input_modalities.iter().any(|m| m == "image")
+    }
+
+    /// Resolves what temperature Helios will actually run with given an optional client override.
+    /// In Helios (`helios/src/server/request.rs`), an explicit `sampling_ranges` object with
+    /// `"temperature": null` fixes temperature to `sampling_defaults.temperature`.
+    pub fn resolve_temperature(&self, requested: Option<f64>) -> EffectiveTemperature {
+        let (allowed_range, fixed_default) = if let Some((lo, hi)) = self.temperature_range {
+            (Some((lo, hi)), (hi - lo).abs() < 1e-6)
+        } else if self.has_sampling_ranges {
+            match self.default_temperature {
+                Some(d) => (Some((d, d)), true),
+                None => (None, false),
+            }
+        } else {
+            (None, false)
+        };
+
+        match requested {
+            None => EffectiveTemperature {
+                requested: None,
+                effective: self.default_temperature,
+                fixed_default,
+                clamped: false,
+                allowed_range,
+            },
+            Some(req) => {
+                if let Some((lo, hi)) = allowed_range {
+                    let eff = req.clamp(lo, hi);
+                    EffectiveTemperature {
+                        requested: Some(req),
+                        effective: Some(eff),
+                        fixed_default,
+                        clamped: (eff - req).abs() > 1e-6,
+                        allowed_range,
+                    }
+                } else {
+                    EffectiveTemperature {
+                        requested: Some(req),
+                        effective: Some(req),
+                        fixed_default: false,
+                        clamped: false,
+                        allowed_range: None,
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -729,4 +861,61 @@ pub struct AstrolabeReport {
     #[serde(default)]
     pub tetris: Option<TetrisSuiteResult>,
     pub telemetry: TelemetrySummary,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_fixed_helios_sampling_temperature_and_clamping() {
+        // Matches Amazon-Ergo on Helios: sampling_defaults.temperature=1.0, sampling_ranges.temperature=null
+        let ergo = ModelInfo {
+            id: "Amazon-Ergo".into(),
+            default_temperature: Some(1.0),
+            temperature_range: None,
+            has_sampling_ranges: true,
+            ..Default::default()
+        };
+
+        let def = ergo.resolve_temperature(None);
+        assert_eq!(def.effective, Some(1.0));
+        assert!(def.fixed_default);
+        assert!(!def.clamped);
+        assert_eq!(def.header_label(), "T=1.0 (core default, fixed)");
+        assert_eq!(def.discord_label().as_deref(), Some("T `1.0` *(fixed)*"));
+        assert_eq!(def.discover_label().as_deref(), Some("1.0(fixed)"));
+
+        let clamped = ergo.resolve_temperature(Some(0.0));
+        assert_eq!(clamped.effective, Some(1.0));
+        assert!(clamped.fixed_default);
+        assert!(clamped.clamped);
+        assert_eq!(
+            clamped.header_label(),
+            "T=1.0 (clamped to core default; requested 0.0)"
+        );
+        assert_eq!(
+            clamped.discord_label().as_deref(),
+            Some("T `1.0` *(clamped)*")
+        );
+
+        let bounded = ModelInfo {
+            id: "Bounded".into(),
+            default_temperature: Some(0.8),
+            temperature_range: Some((0.5, 1.5)),
+            has_sampling_ranges: true,
+            ..Default::default()
+        };
+        let b_clamped = bounded.resolve_temperature(Some(0.0));
+        assert_eq!(b_clamped.effective, Some(0.5));
+        assert!(!b_clamped.fixed_default);
+        assert!(b_clamped.clamped);
+        assert_eq!(
+            b_clamped.header_label(),
+            "T=0.5 (clamped to 0.5..1.5; requested 0.0)"
+        );
+        let b_ok = bounded.resolve_temperature(Some(0.7));
+        assert_eq!(b_ok.effective, Some(0.7));
+        assert!(!b_ok.clamped);
+    }
 }

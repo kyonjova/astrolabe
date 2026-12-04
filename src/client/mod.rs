@@ -59,7 +59,8 @@ pub struct ChatRequest {
     pub messages: Vec<Value>,
     /// When `None`, `max_tokens` is omitted from the request body so generation runs unbounded to EOS.
     pub max_tokens: Option<usize>,
-    pub temperature: f64,
+    /// When `None`, `temperature` is omitted so the server uses its model-card reference default.
+    pub temperature: Option<f64>,
     pub seed: Option<u64>,
     pub stream: bool,
     pub stop: Option<Vec<String>>,
@@ -75,7 +76,7 @@ impl ChatRequest {
             model: model.into(),
             messages: vec![json!({"role": "user", "content": user_prompt.into()})],
             max_tokens: Some(max_tokens),
-            temperature: 0.0,
+            temperature: None,
             seed: Some(42),
             stream: true,
             stop: None,
@@ -98,7 +99,7 @@ impl ChatRequest {
                 json!({"role": "user", "content": user_prompt.into()}),
             ],
             max_tokens: None,
-            temperature: 0.0,
+            temperature: None,
             seed: Some(42),
             stream: true,
             stop: None,
@@ -115,7 +116,8 @@ pub struct CompletionRequest {
     pub model: String,
     pub prompt: String,
     pub max_tokens: usize,
-    pub temperature: f64,
+    /// When `None`, `temperature` is omitted so the server uses its model-card reference default.
+    pub temperature: Option<f64>,
     pub seed: Option<u64>,
     pub stream: bool,
     pub stop: Option<Vec<String>>,
@@ -128,7 +130,8 @@ pub struct AnthropicRequest {
     pub messages: Vec<Value>,
     pub system: Option<String>,
     pub max_tokens: usize,
-    pub temperature: f64,
+    /// When `None`, `temperature` is omitted so the server uses its model-card reference default.
+    pub temperature: Option<f64>,
     pub stream: bool,
     pub stop_sequences: Option<Vec<String>>,
     pub tools: Option<Vec<Value>>,
@@ -139,7 +142,8 @@ pub struct ResponsesRequest {
     pub model: String,
     pub input: String,
     pub max_output_tokens: usize,
-    pub temperature: f64,
+    /// When `None`, `temperature` is omitted so the server uses its model-card reference default.
+    pub temperature: Option<f64>,
     pub stream: bool,
 }
 
@@ -250,6 +254,12 @@ impl FlareClient {
                 })
                 .unwrap_or_else(|| vec!["text".into()]);
 
+            let default_temperature = flare["sampling_defaults"]["temperature"].as_f64();
+            let has_sampling_ranges = flare.get("sampling_ranges").is_some_and(|v| v.is_object());
+            let temperature_range = flare["sampling_ranges"]["temperature"]
+                .as_object()
+                .and_then(|obj| Some((obj.get("min")?.as_f64()?, obj.get("max")?.as_f64()?)));
+
             models.push(ModelInfo {
                 id: card["id"].as_str().unwrap_or_default().to_string(),
                 root: card["root"].as_str().map(str::to_owned),
@@ -262,6 +272,9 @@ impl FlareClient {
                 thinking_token_budget: flare["thinking_token_budget"].as_u64().map(|v| v as u32),
                 input_modalities,
                 vocab_size: flare["vocab_size"].as_u64().map(|v| v as usize),
+                default_temperature,
+                temperature_range,
+                has_sampling_ranges,
             });
         }
         Ok((models, raw))
@@ -302,10 +315,12 @@ impl FlareClient {
         let mut body = json!({
             "model": req.model,
             "messages": req.messages,
-            "temperature": req.temperature,
             "stream": req.stream,
         });
         let obj = body.as_object_mut().unwrap();
+        if let Some(t) = req.temperature {
+            obj.insert("temperature".into(), json!(t));
+        }
         if let Some(mt) = req.max_tokens {
             obj.insert("max_tokens".into(), json!(mt));
         }
@@ -357,10 +372,12 @@ impl FlareClient {
             "model": req.model,
             "prompt": req.prompt,
             "max_tokens": req.max_tokens,
-            "temperature": req.temperature,
             "stream": req.stream,
         });
         let obj = body.as_object_mut().unwrap();
+        if let Some(t) = req.temperature {
+            obj.insert("temperature".into(), json!(t));
+        }
         if req.stream {
             obj.insert("stream_options".into(), json!({"include_usage": true}));
         }
@@ -395,10 +412,12 @@ impl FlareClient {
             "model": req.model,
             "messages": req.messages,
             "max_tokens": req.max_tokens,
-            "temperature": req.temperature,
             "stream": req.stream,
         });
         let obj = body.as_object_mut().unwrap();
+        if let Some(t) = req.temperature {
+            obj.insert("temperature".into(), json!(t));
+        }
         if let Some(ref sys) = req.system {
             obj.insert("system".into(), json!(sys));
         }
@@ -426,13 +445,17 @@ impl FlareClient {
         req: &ResponsesRequest,
         cancel: Option<&CancellationToken>,
     ) -> RequestObservation {
-        let body = json!({
+        let mut body = json!({
             "model": req.model,
             "input": req.input,
             "max_output_tokens": req.max_output_tokens,
-            "temperature": req.temperature,
             "stream": req.stream,
         });
+        if let Some(t) = req.temperature {
+            body.as_object_mut()
+                .unwrap()
+                .insert("temperature".into(), json!(t));
+        }
 
         self.execute_request(
             ApiProtocol::Responses,
@@ -453,13 +476,18 @@ impl FlareClient {
         req: &ChatRequest,
         abort_after_chunks: usize,
     ) -> RequestObservation {
-        let body = json!({
+        let mut body = json!({
             "model": req.model,
             "messages": req.messages,
-            "max_tokens": req.max_tokens,
-            "temperature": req.temperature,
             "stream": true,
         });
+        let obj = body.as_object_mut().unwrap();
+        if let Some(mt) = req.max_tokens {
+            obj.insert("max_tokens".into(), json!(mt));
+        }
+        if let Some(t) = req.temperature {
+            obj.insert("temperature".into(), json!(t));
+        }
         self.execute_request(
             ApiProtocol::ChatCompletions,
             "/v1/chat/completions",

@@ -7,8 +7,8 @@ use base64::Engine;
 use crate::cli::RunConfig;
 use crate::models::{
     AstrolabeReport, ClusterTopology, DecodeCellResult, DeepContextDecodePoint, DiscoveredInstance,
-    MixedSuiteResult, PrefillPointResult, PrefixCacheCheckResult, SmokeCheckResult,
-    TelemetrySummary, TetrisSuiteResult,
+    EffectiveTemperature, MixedSuiteResult, PrefillPointResult, PrefixCacheCheckResult,
+    SmokeCheckResult, TelemetrySummary, TetrisSuiteResult,
 };
 
 const DISCORD_MAX_CHARS: usize = 1980;
@@ -17,6 +17,7 @@ pub struct DiscordSummaryInput<'a> {
     pub model_id: &'a str,
     pub max_model_len: Option<usize>,
     pub prefill_chunk_size: Option<usize>,
+    pub effective_temp: Option<EffectiveTemperature>,
     pub config: &'a RunConfig,
     pub topology: &'a ClusterTopology,
     pub telemetry: Option<&'a TelemetrySummary>,
@@ -56,10 +57,13 @@ pub fn format_from_report(report: &AstrolabeReport) -> String {
         .map(|d| d.cells.as_slice())
         .unwrap_or(&[]);
 
+    let effective_temp = model.map(|m| m.resolve_temperature(report.provenance.config.decode_temperature));
+
     format_discord_summary(&DiscordSummaryInput {
         model_id: model.map(|m| m.id.as_str()).unwrap_or("<unknown model>"),
         max_model_len: model.and_then(|m| m.max_model_len),
         prefill_chunk_size: model.and_then(|m| m.prefill_chunk_size),
+        effective_temp,
         config: &report.provenance.config,
         topology: &report.provenance.topology,
         telemetry: Some(&report.telemetry),
@@ -102,10 +106,13 @@ pub fn format_from_live(
             .unwrap_or(&[])
     };
 
+    let effective_temp = model.map(|m| m.resolve_temperature(config.decode_temperature));
+
     format_discord_summary(&DiscordSummaryInput {
         model_id: model.map(|m| m.id.as_str()).unwrap_or("<unknown model>"),
         max_model_len: model.and_then(|m| m.max_model_len),
         prefill_chunk_size: model.and_then(|m| m.prefill_chunk_size),
+        effective_temp,
         config,
         topology: topo,
         telemetry,
@@ -161,6 +168,13 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         inp.config.seed,
         inp.config.agg_mode.short_label()
     );
+    if let Some(ref et) = inp.effective_temp
+        && let Some(t_lbl) = et.discord_label()
+    {
+        cfg_line.push_str(&format!(" · {t_lbl}"));
+    } else if let Some(t) = inp.config.decode_temperature {
+        cfg_line.push_str(&format!(" · T `{t:.1}`"));
+    }
     if let Some(cs) = inp.prefill_chunk_size {
         cfg_line.push_str(&format!(" · chunk `{cs}`"));
     }
@@ -517,19 +531,38 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         table.push_str(&format!("MIXED · C{}\n", m.concurrency));
         table.push_str(SECTION_RULE);
         table.push('\n');
+        let pk_str = m
+            .peak_1s_agg_tok_s
+            .map(|v| format!("{v:.1}"))
+            .unwrap_or_else(|| "--".into());
+        let stp_str = m
+            .verify_steps_per_sec
+            .map(|v| format!("{v:.1}"))
+            .unwrap_or_else(|| "--".into());
+        if m.decode_tok_s.count > 0 {
+            table.push_str(&format!(
+                "{:.1} agg ({:.1}/req · {pk_str} pk) · {stp_str} stp/s\n",
+                m.aggregate_tok_s, m.decode_tok_s.mean,
+            ));
+        } else {
+            table.push_str(&format!(
+                "{:.1} t/s ({pk_str} pk) · {stp_str} stp/s\n",
+                m.aggregate_tok_s,
+            ));
+        }
+        let itl_str = if m.itl_ms.count > 0 {
+            format!(
+                "{} / {}",
+                fmt_ms_compact(m.itl_ms.p95),
+                fmt_ms_compact(m.itl_ms.max)
+            )
+        } else {
+            "-- / --".into()
+        };
         table.push_str(&format!(
-            "{:.1} t/s ({} pk) · {} stp/s · {}/{} ok\nITL p95/max {} / {} · trace #{}\n",
-            m.aggregate_tok_s,
-            m.peak_1s_agg_tok_s
-                .map(|v| format!("{v:.1}"))
-                .unwrap_or_else(|| "--".into()),
-            m.verify_steps_per_sec
-                .map(|v| format!("{v:.1}"))
-                .unwrap_or_else(|| "--".into()),
+            "{}/{} ok · ITL p95/max {itl_str} · #{}\n",
             m.requests_ok,
             m.requests_ok + m.requests_failed,
-            fmt_ms_compact(m.itl_ms.p95),
-            fmt_ms_compact(m.itl_ms.max),
             &m.trace_sha256[..m.trace_sha256.len().min(8)],
         ));
     }
@@ -657,6 +690,15 @@ fn summarize_hardware(topo: &ClusterTopology, telemetry: Option<&TelemetrySummar
             short_gpu_name(&first.name),
             first.revision
         )
+    } else if let Some(first) = topo.hosts.iter().flat_map(|h| h.gpus.iter()).next() {
+        format!("**{}** `{}`", short_gpu_name(&first.name), first.revision)
+    } else if let Some(g) = telemetry.and_then(|t| {
+        t.per_gpu
+            .iter()
+            .find(|g| g.used_by_flare)
+            .or(t.per_gpu.first())
+    }) {
+        format!("**{}** `{}`", short_gpu_name(&g.name), g.revision)
     } else {
         format!("**{}**", topo.mode)
     };
@@ -786,7 +828,7 @@ mod tests {
             max_prefill_tokens: 131_072,
             decode_tokens: 777,
             c1_decode_tokens: 2025,
-            decode_temperature: 0.0,
+            decode_temperature: None,
             no_thinking: false,
             thinking_budget: None,
             agg_mode: crate::cli::AggMode::Overlap,
@@ -803,6 +845,7 @@ mod tests {
             model_id: "Inkling-2-Mini",
             max_model_len: Some(1_048_576),
             prefill_chunk_size: Some(8192),
+            effective_temp: None,
             config: &cfg,
             topology: &topo,
             telemetry: None,
@@ -829,7 +872,7 @@ mod tests {
             max_prefill_tokens: 32_768,
             decode_tokens: 777,
             c1_decode_tokens: 2025,
-            decode_temperature: 0.0,
+            decode_temperature: None,
             no_thinking: false,
             thinking_budget: None,
             agg_mode: crate::cli::AggMode::Overlap,
@@ -885,6 +928,7 @@ mod tests {
             model_id: "Inkling-2-Mini",
             max_model_len: None,
             prefill_chunk_size: None,
+            effective_temp: None,
             config: &cfg,
             topology: &topo,
             telemetry: None,
@@ -899,5 +943,106 @@ mod tests {
         assert!(out.contains("**Prefill** `3,251 t/s`"));
         assert!(out.contains("16385"));
         assert!(out.contains("3,251★"));
+    }
+
+    #[test]
+    fn discord_shows_fixed_temp_and_clean_mixed_without_zero_itl() {
+        let cfg = RunConfig {
+            seed: 42,
+            profile: Profile::Standard,
+            max_concurrency: 1,
+            concurrency_levels: vec![1],
+            max_prefill_tokens: 32_768,
+            decode_tokens: 777,
+            c1_decode_tokens: 2025,
+            decode_temperature: Some(0.0),
+            no_thinking: false,
+            thinking_budget: None,
+            agg_mode: crate::cli::AggMode::Overlap,
+            suites: vec![SuiteKind::Mixed],
+            save_trace: None,
+            replay_trace: None,
+            json_out: None,
+        };
+        let model = crate::models::ModelInfo {
+            id: "Amazon-Ergo".into(),
+            default_temperature: Some(1.0),
+            temperature_range: None,
+            has_sampling_ranges: true,
+            ..Default::default()
+        };
+        let topo = ClusterTopology {
+            mode: "local-nvml".into(),
+            hosts: vec![crate::models::HostTopology {
+                host: "gracie".into(),
+                address: Some("127.0.0.1".into()),
+                source: "local-nvml".into(),
+                reachable: true,
+                error: None,
+                gpus: vec![crate::models::GpuTelemetry {
+                    host: "gracie".into(),
+                    index: 1,
+                    uuid: "GPU-1".into(),
+                    name: "NVIDIA GB300".into(),
+                    revision: "gb300".into(),
+                    used_by_flare: false,
+                    ..Default::default()
+                }],
+            }],
+            ..Default::default()
+        };
+        let mixed = MixedSuiteResult {
+            concurrency: 1,
+            trace_events_total: 2,
+            trace_sha256: "abcdef1234567890".into(),
+            trace_path_used: None,
+            wall_s: 6.0,
+            requests_ok: 2,
+            requests_failed: 0,
+            http_429_5xx: 0,
+            malformed_sse_chunks: 0,
+            hygiene_issues: 0,
+            needle_checks_total: 0,
+            needle_checks_passed: 0,
+            aggregate_tok_s: 13.3,
+            peak_1s_agg_tok_s: Some(54.0),
+            ttft_ms: Default::default(),
+            itl_ms: Default::default(),
+            decode_tok_s: crate::models::SummaryStats {
+                count: 2,
+                mean: 58.2,
+                ..Default::default()
+            },
+            verify_steps_per_sec: Some(4.2),
+            peak_1s_verify_steps_per_sec: None,
+            mtp_acceptance_rate: None,
+            peak_active: 1,
+            peak_pending: 0,
+            min_free_pages: None,
+            per_kind_itl_max_ms: Default::default(),
+            error_samples: vec![],
+            metrics_delta: None,
+        };
+        let out = format_discord_summary(&DiscordSummaryInput {
+            model_id: &model.id,
+            max_model_len: Some(147_456),
+            prefill_chunk_size: Some(4096),
+            effective_temp: Some(model.resolve_temperature(cfg.decode_temperature)),
+            config: &cfg,
+            topology: &topo,
+            telemetry: None,
+            smoke_checks: &[],
+            prefill_points: &[],
+            prefix_cache: None,
+            deep_context: &[],
+            decode_cells: &[],
+            mixed: Some(&mixed),
+            tetris: None,
+        });
+        assert!(out.contains("**NVIDIA GB300** `gb300`"));
+        assert!(out.contains("T `1.0` *(clamped)*"));
+        assert!(out.contains("13.3 agg (58.2/req"));
+        assert!(out.contains("ITL p95/max -- / --"));
+        assert!(!out.contains("0ms / 0ms"));
     }
 }
