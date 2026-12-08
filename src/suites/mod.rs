@@ -3,6 +3,8 @@ pub mod evals;
 pub mod mixed;
 pub mod prefill;
 pub mod smoke;
+pub mod speed_bench;
+pub mod speed_bench_data;
 pub mod tetris;
 pub mod tool_eval;
 
@@ -23,7 +25,8 @@ use crate::models::{
     AstrolabeReport, CORPUS_VERSION, ClusterTopology, DecodeCellResult, DeepContextDecodePoint,
     DiscoveredInstance, EvalProfileResult, HeliosMetrics, LiveSnapshot, MixedSuiteResult,
     ModelInfo, PrefillPointResult, PrefixCacheCheckResult, Provenance, REPORT_SCHEMA_VERSION,
-    SmokeCheckResult, TetrisSuiteResult, ToolEvalResult,
+    SmokeCheckResult, SpeedBenchCategoryCell, SpeedBenchResult, SpeedBenchThroughputCell,
+    TetrisSuiteResult, ToolEvalResult,
 };
 
 #[derive(Clone, Debug)]
@@ -41,6 +44,9 @@ pub enum SuiteEvent {
     TetrisFinished(Box<TetrisSuiteResult>),
     EvalFinished(Box<EvalProfileResult>),
     ToolEvalFinished(Box<ToolEvalResult>),
+    SpeedBenchQualitativeCell(SpeedBenchCategoryCell),
+    SpeedBenchThroughputCell(SpeedBenchThroughputCell),
+    SpeedBenchFinished(Box<SpeedBenchResult>),
     TopologySample(ClusterTopology),
     Finished(Box<AstrolabeReport>),
 }
@@ -420,6 +426,34 @@ pub async fn run_all_suites(
         None
     };
 
+    // Opt-in NVIDIA SPEED-Bench (Qualitative and/or Throughput tracks; never part of default `All`)
+    let run_sb_qual = config.suites.contains(&SuiteKind::SpeedBench);
+    let run_sb_tp = config.suites.contains(&SuiteKind::SpeedBenchThroughput);
+    let speed_bench_res = if (run_sb_qual || run_sb_tp) && !cancel.is_cancelled() {
+        Some(
+            speed_bench::run_speed_bench_suite(
+                &client,
+                &model,
+                speed_bench::SpeedBenchRunConfig {
+                    run_qualitative: run_sb_qual,
+                    run_throughput: run_sb_tp,
+                    profile: config.profile,
+                    seed: config.seed,
+                    concurrency_levels: config.concurrency_levels.clone(),
+                    temperature: config.decode_temperature,
+                    no_thinking: config.no_thinking,
+                    explicit_thinking_budget: config.thinking_budget.filter(|&b| b > 0),
+                    opts: config.eval.speed_bench.clone(),
+                },
+                &cancel,
+                emit.as_ref(),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
     live_cancel.cancel();
     let _ = live_handle.await;
     let telemetry = sampler.stop_and_summarize().await;
@@ -448,6 +482,7 @@ pub async fn run_all_suites(
         tetris: tetris_res,
         evals: eval_results,
         tool_eval: tool_eval_res,
+        speed_bench: speed_bench_res,
         telemetry,
     };
 

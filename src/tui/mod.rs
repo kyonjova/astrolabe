@@ -25,7 +25,8 @@ use crate::discovery::{DiscoveryOptions, discover_instances};
 use crate::models::{
     AstrolabeReport, ClusterTopology, DecodeCellResult, DeepContextDecodePoint, DiscoveredInstance,
     EvalProfileResult, HeliosMetrics, LiveSnapshot, MixedSuiteResult, PrefillPointResult,
-    PrefixCacheCheckResult, SmokeCheckResult, TetrisSuiteResult, ToolEvalResult,
+    PrefixCacheCheckResult, SmokeCheckResult, SpeedBenchCategoryCell, SpeedBenchResult,
+    SpeedBenchThroughputCell, TetrisSuiteResult, ToolEvalResult,
 };
 use crate::suites::{SuiteEvent, run_all_suites};
 
@@ -96,6 +97,9 @@ pub struct InstanceViewState {
     pub tetris_result: Option<TetrisSuiteResult>,
     pub eval_results: Vec<EvalProfileResult>,
     pub tool_eval_result: Option<ToolEvalResult>,
+    pub speed_bench_qual: Vec<SpeedBenchCategoryCell>,
+    pub speed_bench_tp: Vec<SpeedBenchThroughputCell>,
+    pub speed_bench_result: Option<SpeedBenchResult>,
     pub live_topology: Option<ClusterTopology>,
     pub live_metrics: Option<HeliosMetrics>,
     pub last_report: Option<AstrolabeReport>,
@@ -571,6 +575,52 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                             }
                             view.tool_eval_result = Some(*te);
                         }
+                        SuiteEvent::SpeedBenchQualitativeCell(c) => {
+                            view.push_log(format!(
+                                "SPEED-Qual {}: τ={} · MTP={} · dec={:.1} t/s",
+                                c.category,
+                                c.mean_acceptance_len
+                                    .map(|v| format!("{v:.2}"))
+                                    .unwrap_or_else(|| "--".into()),
+                                c.mtp_acceptance_rate
+                                    .map(|v| format!("{:.0}%", v * 100.0))
+                                    .unwrap_or_else(|| "--".into()),
+                                c.request_decode_tok_s.mean,
+                            ));
+                            view.speed_bench_qual.push(c);
+                        }
+                        SuiteEvent::SpeedBenchThroughputCell(c) => {
+                            view.push_log(format!(
+                                "SPEED-TP {} {} C{}: agg={:.1} t/s · τ={}",
+                                c.isl_label,
+                                c.entropy_tier,
+                                c.concurrency,
+                                c.aggregate_tok_s,
+                                c.mean_acceptance_len
+                                    .map(|v| format!("{v:.2}"))
+                                    .unwrap_or_else(|| "--".into()),
+                            ));
+                            view.speed_bench_tp.push(c);
+                        }
+                        SuiteEvent::SpeedBenchFinished(sb) => {
+                            if sb.ok {
+                                view.push_log(format!(
+                                    "SPEED-Bench done ({:.1}s): {} qual domains (macro τ={}), {} tp cells",
+                                    sb.wall_s,
+                                    sb.qualitative.len(),
+                                    sb.macro_acceptance_len
+                                        .map(|v| format!("{v:.2}"))
+                                        .unwrap_or_else(|| "--".into()),
+                                    sb.throughput.len(),
+                                ));
+                            } else {
+                                view.push_log(format!(
+                                    "ERR SPEED-Bench: {}",
+                                    sb.error.as_deref().unwrap_or("failed")
+                                ));
+                            }
+                            view.speed_bench_result = Some(*sb);
+                        }
                         SuiteEvent::TopologySample(t) => {
                             view.live_topology = Some(t);
                         }
@@ -668,13 +718,15 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
 
             // If the Opt-In Eval Launcher modal is open, pick and launch an eval suite.
             if let Some(idx) = app.eval_launcher_idx {
-                const CHOICES: [SuiteKind; 6] = [
+                const CHOICES: [SuiteKind; 8] = [
                     SuiteKind::Hotel,
                     SuiteKind::Estonia,
                     SuiteKind::EstoniaLong,
                     SuiteKind::Lavd,
                     SuiteKind::NeedleChecksum,
                     SuiteKind::ToolEval,
+                    SuiteKind::SpeedBench,
+                    SuiteKind::SpeedBenchThroughput,
                 ];
                 let launch = |choice: SuiteKind,
                               app: &mut AppState,
@@ -699,7 +751,7 @@ pub async fn run_tui(cli: Cli, baseline_path: Option<PathBuf>) -> Result<()> {
                     KeyCode::Enter => {
                         launch(CHOICES[idx.min(CHOICES.len() - 1)], &mut app, &mut active_cancel);
                     }
-                    KeyCode::Char(c @ '1'..='6') => {
+                    KeyCode::Char(c @ '1'..='8') => {
                         let pick = (c as usize) - ('1' as usize);
                         launch(CHOICES[pick], &mut app, &mut active_cancel);
                     }
@@ -1183,6 +1235,14 @@ fn start_suite_run(
         }
         if cfg.suites.contains(&SuiteKind::ToolEval) {
             view.tool_eval_result = None;
+        }
+        if cfg.suites.contains(&SuiteKind::SpeedBench) {
+            view.speed_bench_qual.clear();
+            view.speed_bench_result = None;
+        }
+        if cfg.suites.contains(&SuiteKind::SpeedBenchThroughput) {
+            view.speed_bench_tp.clear();
+            view.speed_bench_result = None;
         }
         view.errors.clear();
         view.live = None;

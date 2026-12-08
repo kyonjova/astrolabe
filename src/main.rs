@@ -414,6 +414,79 @@ async fn cmd_run(cli: &Cli, suites: Vec<SuiteKind>) -> Result<()> {
                 );
             }
         }
+        SuiteEvent::SpeedBenchQualitativeCell(c) => {
+            println!(
+                "  [SPDQ] {:<14} C{:<2} {}/{} ok | τ={:<5} | MTP={:<4} | dec={:>5.1} t/s | raw={:<5} stp/s | ITL p95={:.1}ms",
+                c.category,
+                c.concurrency,
+                c.prompts_ok,
+                c.prompts_total,
+                c.mean_acceptance_len
+                    .map(|v| format!("{v:.2}"))
+                    .unwrap_or_else(|| "--".into()),
+                c.mtp_acceptance_rate
+                    .map(|v| format!("{:.0}%", v * 100.0))
+                    .unwrap_or_else(|| "--".into()),
+                c.request_decode_tok_s.mean,
+                c.verify_steps_per_sec
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+                c.itl_ms.p95
+            );
+            for err in &c.error_samples {
+                println!("         ERR: {err}");
+            }
+        }
+        SuiteEvent::SpeedBenchThroughputCell(c) => {
+            println!(
+                "  [SPDT] {:<4} {:<12} C{:<2} agg={:>6.1} (req={:>5.1}) | τ={:<5} | MTP={:<4} | raw={:<5} stp/s | TTFT p50={:.0}ms | ITL p95={:.1}ms",
+                c.isl_label,
+                c.entropy_tier,
+                c.concurrency,
+                c.aggregate_tok_s,
+                c.request_decode_tok_s.mean,
+                c.mean_acceptance_len
+                    .map(|v| format!("{v:.2}"))
+                    .unwrap_or_else(|| "--".into()),
+                c.mtp_acceptance_rate
+                    .map(|v| format!("{:.0}%", v * 100.0))
+                    .unwrap_or_else(|| "--".into()),
+                c.verify_steps_per_sec
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "--".into()),
+                c.ttft_ms.p50,
+                c.itl_ms.p95
+            );
+        }
+        SuiteEvent::SpeedBenchFinished(sb) => {
+            if sb.ok {
+                println!(
+                    "  [SPDB] SPEED-Bench complete in {:.1}s | qual={} domains (macro τ={}, MTP={}, dec={}) | tp={} cells{}",
+                    sb.wall_s,
+                    sb.qualitative.len(),
+                    sb.macro_acceptance_len
+                        .map(|v| format!("{v:.2}"))
+                        .unwrap_or_else(|| "--".into()),
+                    sb.macro_mtp_acceptance_rate
+                        .map(|v| format!("{:.1}%", v * 100.0))
+                        .unwrap_or_else(|| "--".into()),
+                    sb.macro_decode_tok_s
+                        .map(|v| format!("{v:.1} t/s"))
+                        .unwrap_or_else(|| "--".into()),
+                    sb.throughput.len(),
+                    if sb.skipped_placeholder_count > 0 {
+                        format!(" | skipped_gated={}", sb.skipped_placeholder_count)
+                    } else {
+                        String::new()
+                    }
+                );
+            } else {
+                eprintln!(
+                    "  [SPDB] SPEED-Bench FAILED: {}",
+                    sb.error.as_deref().unwrap_or("unknown error")
+                );
+            }
+        }
         SuiteEvent::LiveTick(_) | SuiteEvent::TopologySample(_) | SuiteEvent::Finished(_) => {}
     });
 
@@ -747,5 +820,42 @@ mod integration_tests {
         let diff = compare::compare_reports(&loaded, &report);
         assert!(diff.warnings.is_empty());
         assert!(!diff.diffs.is_empty());
+
+        // Verify opt-in NVIDIA SPEED-Bench Qualitative end-to-end against mock Helios
+        let sb_jsonl = tmp.path().join("qualitative.jsonl");
+        std::fs::write(
+            &sb_jsonl,
+            concat!(
+                r#"{"question_id":"q1","category":"coding","turns":["Write a binary search in Rust.","Now add unit tests."]}"#,
+                "\n",
+                r#"{"question_id":"q2","category":"writing","turns":["Write a haiku about observatories."]}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let mut sb_cfg = cfg.clone();
+        sb_cfg.suites = vec![SuiteKind::SpeedBench];
+        sb_cfg.json_out = None;
+        sb_cfg.eval.speed_bench.data_path = Some(sb_jsonl);
+        sb_cfg.eval.speed_bench.max_tokens = Some(32);
+
+        let sb_report = run_all_suites(
+            inst,
+            None,
+            &sb_cfg,
+            None,
+            None,
+            None,
+            CancellationToken::new(),
+            Arc::new(|_| {}),
+        )
+        .await;
+        let sb = sb_report.speed_bench.as_ref().unwrap();
+        assert!(sb.ok);
+        assert_eq!(sb.qualitative.len(), 2);
+        assert_eq!(sb.qualitative[0].category, "coding");
+        assert_eq!(sb.qualitative[0].turns_completed, 2);
+        assert_eq!(sb.qualitative[1].category, "writing");
+        assert!(sb.macro_acceptance_len.is_some());
     }
 }

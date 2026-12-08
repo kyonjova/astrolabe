@@ -122,7 +122,7 @@ Standard LLM benchmark scripts often get fooled by silent prefix-cache hits, col
 | **`↑`** / **`↓`** (on Smoke / Prefill / Decode) | Scroll tables manually (returns to live auto-tail at the bottom) |
 | **`r`** | Run **all** suites (`Smoke → Prefill → Decode → Mixed`) on the selected server |
 | **`s`** / **`p`** / **`e`** / **`m`** / **`g`** | Run an individual suite: **S**moke, **P**refill, D**e**code, **M**ixed, or **g** (unbounded **Tetris**) |
-| **`v`** | Open the opt-in **Evals Launcher** (`hotel`, `estonia`, `estonia-long`, `lavd`, `needle-checksum`, `tool-eval-bench`) |
+| **`v`** | Open the opt-in **Evals & SpecDec Launcher** (`hotel`, `estonia`, `estonia-long`, `lavd`, `needle-checksum`, `tool-eval-bench`, `speed-bench`, `speed-bench-throughput`) |
 | **`o`** | Open the generated Tetris HTML5 game straight in your browser |
 | **`k`** | Cycle benchmark profile (`Quick` → `C1` → `Standard` → `Full`) |
 | **`t`** | Cycle thinking mode (`auto64` → `uncap` → `no-think`) |
@@ -197,7 +197,11 @@ astrolabe run --suites hotel,lavd --eval-runs 10
 astrolabe run --suites estonia,estonia-long,needle-checksum
 astrolabe run --suites tool-eval --tool-eval-parallel 4
 
-# 10. Self-update to the latest GitHub Release
+# 10. Run NVIDIA SPEED-Bench speculative decoding profiles (Qualitative 11-domain τ & Throughput ISL×entropy)
+astrolabe run --suites speed-bench --speed-bench-per-category 5
+astrolabe run --suites speed-bench-throughput --speed-bench-isls 1k,8k,32k
+
+# 11. Self-update to the latest GitHub Release
 astrolabe update
 ```
 
@@ -213,8 +217,10 @@ None of these run under default `--suites all`; invoke them explicitly via `--su
 | **`lavd`** | `lavd-test`, `ledger-lavd` | `10` @ `C10` | 167-row CSV ticket ledger consistency & AM/PM fix test (`72, 46.0` ± `4`, unbounded). |
 | **`needle-checksum`** | `needle`, `checksum` | `500` @ `C8` | 8K-token synthetic `REC` dataset hiding `ALPHA`/`BETA`/`GAMMA` submitted via `submit_context_check` tool call (`3332` vs `3330` near-miss numerical canary). |
 | **`tool-eval`** | `tool-eval-bench` | 92 scenarios @ `P4` | Runs `SeraphimSerapis/tool-eval-bench` (pinned commit, Hard Mode leaderboard settings, auto-cached venv) and parses score, rating, categories, Hard Mode capabilities & safety warnings. |
+| **`speed-bench`** | `speedbench`, `speed-qual` | 11 domains (profile-scaled / 880 full) | **NVIDIA SPEED-Bench Qualitative**: multi-turn prompts across 11 domains measuring per-domain & macro Mean Acceptance Length `τ` (`tok/verify_step`), MTP%, decode tok/s, and raw `steps/s`. |
+| **`speed-bench-throughput`** | `speed-tp` | `1K`–`100K` × 3 entropies × `C` | **NVIDIA SPEED-Bench Throughput**: ISL buckets (`1k,2k,8k,16k,32k,100k`, auto-clamped to `max_model_len`) × `low_entropy`/`mixed`/`high_entropy` × concurrency sweep (`AGG:OVL`/`AGG:SUS`, `τ`, MTP%, ITL). |
 
-Override any profile's run count, concurrency, or cap with `--eval-runs N`, `--eval-concurrency C`, and `--eval-max-tokens M` (or `--tool-eval-parallel`, `--tool-eval-args`, `--tool-eval-bin`).
+Override any profile's run count, concurrency, or cap with `--eval-runs N`, `--eval-concurrency C`, and `--eval-max-tokens M` (or `--tool-eval-parallel`, `--tool-eval-args`, `--tool-eval-bin`). For NVIDIA SPEED-Bench, data is never bundled (per NVIDIA Evaluation Dataset License) — Astrolabe auto-prepares and caches `nvidia/SPEED-Bench` in `~/.cache/astrolabe/speed-bench/` on first run (or pass `--speed-bench-data <PATH>`); customize with `--speed-bench-per-category N` (`0` = all 880), `--speed-bench-categories`, `--speed-bench-isls`, `--speed-bench-entropies`, `--speed-bench-max-tokens`, and `--speed-bench-skip-gated`.
 
 ### Profiles
 

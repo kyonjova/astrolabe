@@ -308,6 +308,88 @@ pub fn compare_reports(base: &AstrolabeReport, cand: &AstrolabeReport) -> Compar
         );
     }
 
+    // SPEED-Bench diffs (Qualitative macro + per-domain τ & Throughput cells)
+    if let (Some(bsb), Some(csb)) = (&base.speed_bench, &cand.speed_bench) {
+        if bsb.per_category_cap != csb.per_category_cap {
+            warnings.push(format!(
+                "SPEED-Bench per-category cap mismatch: baseline={:?} vs candidate={:?}",
+                bsb.per_category_cap, csb.per_category_cap
+            ));
+        }
+        if bsb.skipped_placeholder_count != csb.skipped_placeholder_count {
+            warnings.push(format!(
+                "SPEED-Bench skipped gated rows mismatch: baseline={} vs candidate={}",
+                bsb.skipped_placeholder_count, csb.skipped_placeholder_count
+            ));
+        }
+        if let (Some(bt), Some(ct)) = (bsb.macro_acceptance_len, csb.macro_acceptance_len) {
+            push_diff(
+                &mut diffs,
+                "SPEED-Qual",
+                "Macro τ".into(),
+                "tok/stp",
+                true,
+                bt,
+                ct,
+            );
+        }
+        for bc in &bsb.qualitative {
+            if let Some(cc) = csb.qualitative.iter().find(|c| c.category == bc.category) {
+                if let (Some(bt), Some(ct)) = (bc.mean_acceptance_len, cc.mean_acceptance_len) {
+                    push_diff(
+                        &mut diffs,
+                        "SPEED-Qual",
+                        format!("{} τ", bc.category),
+                        "tok/stp",
+                        true,
+                        bt,
+                        ct,
+                    );
+                }
+                if bc.request_decode_tok_s.count > 0 && cc.request_decode_tok_s.count > 0 {
+                    push_diff(
+                        &mut diffs,
+                        "SPEED-Qual",
+                        format!("{} dec", bc.category),
+                        "tok/s",
+                        true,
+                        bc.request_decode_tok_s.mean,
+                        cc.request_decode_tok_s.mean,
+                    );
+                }
+            }
+        }
+        for bc in &bsb.throughput {
+            if let Some(cc) = csb.throughput.iter().find(|c| {
+                c.isl_label == bc.isl_label
+                    && c.entropy_tier == bc.entropy_tier
+                    && c.concurrency == bc.concurrency
+            }) {
+                let tag = format!("{} {} C{}", bc.isl_label, bc.entropy_tier, bc.concurrency);
+                push_diff(
+                    &mut diffs,
+                    "SPEED-TP",
+                    format!("{tag} agg"),
+                    "tok/s",
+                    true,
+                    bc.aggregate_tok_s,
+                    cc.aggregate_tok_s,
+                );
+                if let (Some(bt), Some(ct)) = (bc.mean_acceptance_len, cc.mean_acceptance_len) {
+                    push_diff(
+                        &mut diffs,
+                        "SPEED-TP",
+                        format!("{tag} τ"),
+                        "tok/stp",
+                        true,
+                        bt,
+                        ct,
+                    );
+                }
+            }
+        }
+    }
+
     ComparisonReport { warnings, diffs }
 }
 

@@ -98,8 +98,8 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
 }
 
 fn draw_eval_launcher_modal(frame: &mut Frame, area: Rect, selected: usize) {
-    let w = 74u16.min(area.width.saturating_sub(4));
-    let h = 13u16.min(area.height.saturating_sub(2));
+    let w = 78u16.min(area.width.saturating_sub(4));
+    let h = 15u16.min(area.height.saturating_sub(2));
     let popup = Rect {
         x: area.x + (area.width.saturating_sub(w)) / 2,
         y: area.y + (area.height.saturating_sub(h)) / 2,
@@ -109,7 +109,7 @@ fn draw_eval_launcher_modal(frame: &mut Frame, area: Rect, selected: usize) {
     frame.render_widget(Clear, popup);
     let block = Block::default()
         .title(Span::styled(
-            " 🧪 Opt-In Evaluation Profiles (llm-inference-bench) ",
+            " 🧪 Opt-In Evaluation & SpecDec Profiles ",
             Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
         ))
         .borders(Borders::ALL)
@@ -123,7 +123,9 @@ fn draw_eval_launcher_modal(frame: &mut Frame, area: Rect, selected: usize) {
         ("3", "Estonia Long", "Estonia packet with high-reasoning-effort wrapper (30 runs)"),
         ("4", "LAVD", "167-row CSV ticket ledger consistency (10 runs · expected 72, 46.0)"),
         ("5", "Needle Checksum", "8K REC dataset + submit_context_check tool (500 runs · 3332 vs 3330)"),
-        ("6", "Tool-Eval-Bench", "92 multi-turn Hard Mode tool-calling scenarios (leaderboard settings)"),
+        ("6", "Tool-Eval-Bench", "92 multi-turn Hard Mode tool-calling scenarios (leaderboard)"),
+        ("7", "SPEED-Bench Qual", "NVIDIA 11-domain SpecDec acceptance length τ (auto-cached HF)"),
+        ("8", "SPEED-Bench TP", "NVIDIA ISL 1K–100K × entropy × C SpecDec throughput sweep"),
     ];
     let mut lines = vec![Line::from(Span::styled(
         "Choose an opt-in eval suite to run on the selected server:",
@@ -142,7 +144,7 @@ fn draw_eval_launcher_modal(frame: &mut Frame, area: Rect, selected: usize) {
                     Style::default().fg(CYAN).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    format!("{name:<16}"),
+                    format!("{name:<17}"),
                     Style::default()
                         .fg(if active { GOLD } else { TEXT })
                         .add_modifier(if active {
@@ -158,7 +160,7 @@ fn draw_eval_launcher_modal(frame: &mut Frame, area: Rect, selected: usize) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "  [1-6 / Enter] Launch   [↑/↓] Select   [Esc] Close   (override runs with --eval-runs N)",
+        "  [1-8 / Enter] Launch   [↑/↓] Select   [Esc] Close",
         Style::default().fg(CYAN),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), popup);
@@ -476,9 +478,20 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &AppState) {
                         Style::default().fg(if ok { GREEN } else { AMBER }),
                     ));
                 }
-                Tab::Evals if !view.eval_results.is_empty() || view.tool_eval_result.is_some() => {
+                Tab::Evals
+                    if !view.eval_results.is_empty()
+                        || view.tool_eval_result.is_some()
+                        || view.speed_bench_result.is_some()
+                        || !view.speed_bench_qual.is_empty()
+                        || !view.speed_bench_tp.is_empty() =>
+                {
                     let n = view.eval_results.len()
-                        + usize::from(view.tool_eval_result.is_some());
+                        + usize::from(view.tool_eval_result.is_some())
+                        + usize::from(
+                            view.speed_bench_result.is_some()
+                                || !view.speed_bench_qual.is_empty()
+                                || !view.speed_bench_tp.is_empty(),
+                        );
                     spans.push(Span::styled(
                         format!(" ({n})"),
                         Style::default().fg(GREEN),
@@ -2344,11 +2357,15 @@ fn draw_evals(frame: &mut Frame, area: Rect, app: &AppState) {
 
     draw_live_cockpit(frame, chunks[0], app, false);
 
-    if view.eval_results.is_empty() && view.tool_eval_result.is_none() {
+    let has_speed_bench = view.speed_bench_result.is_some()
+        || !view.speed_bench_qual.is_empty()
+        || !view.speed_bench_tp.is_empty();
+
+    if view.eval_results.is_empty() && view.tool_eval_result.is_none() && !has_speed_bench {
         let lines = vec![
             Line::from(""),
             Line::from(Span::styled(
-                "No opt-in eval profiles run on this server yet.",
+                "No opt-in eval or SPEED-Bench profiles run on this server yet.",
                 Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
             )),
             Line::from(""),
@@ -2356,7 +2373,7 @@ fn draw_evals(frame: &mut Frame, area: Rect, app: &AppState) {
                 Span::styled("Press ", Style::default().fg(MUTED)),
                 Span::styled("v", Style::default().fg(CYAN).add_modifier(Modifier::BOLD)),
                 Span::styled(
-                    " to open the Eval Launcher (Hotel Lights · Estonia · Estonia Long · LAVD · Needle Checksum · Tool-Eval-Bench).",
+                    " to open the Eval Launcher (Hotel · Estonia · LAVD · Needle · Tool-Eval · NVIDIA SPEED-Bench).",
                     Style::default().fg(TEXT),
                 ),
             ]),
@@ -2377,27 +2394,40 @@ fn draw_evals(frame: &mut Frame, area: Rect, app: &AppState) {
                 "  astrolabe run --suites tool-eval --tool-eval-parallel 4",
                 Style::default().fg(CYAN),
             )),
+            Line::from(Span::styled(
+                "  astrolabe run --suites speed-bench --speed-bench-per-category 5",
+                Style::default().fg(CYAN),
+            )),
+            Line::from(Span::styled(
+                "  astrolabe run --suites speed-bench-throughput --speed-bench-isls 1k,8k,32k",
+                Style::default().fg(CYAN),
+            )),
         ];
         frame.render_widget(
             Paragraph::new(lines)
                 .wrap(Wrap { trim: false })
-                .block(panel_block("Opt-In Evals (llm-inference-bench)")),
+                .block(panel_block("Opt-In Evals & NVIDIA SPEED-Bench")),
             chunks[1],
         );
         return;
     }
 
-    let body = if view.tool_eval_result.is_some() && !view.eval_results.is_empty() {
-        Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
-            .split(chunks[1])
-    } else {
-        Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Percentage(100)])
-            .split(chunks[1])
+    let section_count = usize::from(!view.eval_results.is_empty())
+        + usize::from(view.tool_eval_result.is_some())
+        + usize::from(has_speed_bench);
+    let constraints: Vec<Constraint> = match section_count {
+        1 => vec![Constraint::Percentage(100)],
+        2 => vec![Constraint::Percentage(50), Constraint::Percentage(50)],
+        _ => vec![
+            Constraint::Percentage(34),
+            Constraint::Percentage(33),
+            Constraint::Percentage(33),
+        ],
     };
+    let body = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(constraints)
+        .split(chunks[1]);
 
     let mut next_slot = 0usize;
 
@@ -2625,6 +2655,167 @@ fn draw_evals(frame: &mut Frame, area: Rect, app: &AppState) {
         .header(cat_header)
         .block(panel_block("Tool-Eval Categories"));
         frame.render_widget(cat_tbl, te_cols[1]);
+        next_slot += 1;
+    }
+
+    if has_speed_bench {
+        let slot = body[next_slot.min(body.len() - 1)];
+        let qual: &[crate::models::SpeedBenchCategoryCell] = view
+            .speed_bench_result
+            .as_ref()
+            .map(|r| r.qualitative.as_slice())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&view.speed_bench_qual);
+        let tp: &[crate::models::SpeedBenchThroughputCell] = view
+            .speed_bench_result
+            .as_ref()
+            .map(|r| r.throughput.as_slice())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&view.speed_bench_tp);
+
+        let sb_cols = if !qual.is_empty() && !tp.is_empty() {
+            Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .split(slot)
+        } else {
+            Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(100)])
+                .split(slot)
+        };
+
+        let mut sb_col_idx = 0usize;
+        if !qual.is_empty() {
+            let macro_hdr = view
+                .speed_bench_result
+                .as_ref()
+                .and_then(|r| r.macro_acceptance_len)
+                .map(|t| format!(" [macro τ={t:.2}]"))
+                .unwrap_or_default();
+            let header = Row::new(["Domain", "Ok", "τ", "MTP", "Dec/req", "Steps/s", "ITL p95"])
+                .style(Style::default().fg(GOLD).add_modifier(Modifier::BOLD));
+            let rows: Vec<Row> = qual
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    Row::new(vec![
+                        Cell::from(c.category.clone()).style(Style::default().fg(CYAN)),
+                        Cell::from(format!("{}/{}", c.prompts_ok, c.prompts_total)),
+                        Cell::from(
+                            c.mean_acceptance_len
+                                .map(|v| format!("{v:.2}"))
+                                .unwrap_or_else(|| "--".into()),
+                        )
+                        .style(Style::default().fg(GOLD).add_modifier(Modifier::BOLD)),
+                        Cell::from(
+                            c.mtp_acceptance_rate
+                                .map(|v| format!("{:.0}%", v * 100.0))
+                                .unwrap_or_else(|| "--".into()),
+                        )
+                        .style(Style::default().fg(GREEN)),
+                        Cell::from(format!("{:.1}", c.request_decode_tok_s.mean)),
+                        Cell::from(
+                            c.verify_steps_per_sec
+                                .map(|v| format!("{v:.1}"))
+                                .unwrap_or_else(|| "--".into()),
+                        ),
+                        Cell::from(format!("{:.1}ms", c.itl_ms.p95))
+                            .style(Style::default().fg(MUTED)),
+                    ])
+                    .style(Style::default().bg(if i % 2 == 1 { ROW_ALT } else { PANEL_BG }))
+                })
+                .collect();
+            let tbl = Table::new(
+                rows,
+                [
+                    Constraint::Min(13),
+                    Constraint::Length(7),
+                    Constraint::Length(6),
+                    Constraint::Length(6),
+                    Constraint::Length(8),
+                    Constraint::Length(8),
+                    Constraint::Length(9),
+                ],
+            )
+            .header(header)
+            .block(panel_block(&format!(
+                "NVIDIA SPEED-Bench Qualitative{macro_hdr}"
+            )));
+            frame.render_widget(tbl, sb_cols[sb_col_idx]);
+            sb_col_idx += 1;
+        }
+
+        if !tp.is_empty() {
+            let agg_mode = app.run_config.agg_mode;
+            let header = Row::new([
+                "ISL", "Entropy", "C", "Agg", "/Req", "τ", "MTP", "Steps/s", "ITL p95",
+            ])
+            .style(Style::default().fg(GOLD).add_modifier(Modifier::BOLD));
+            let rows: Vec<Row> = tp
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    Row::new(vec![
+                        Cell::from(c.isl_label.to_uppercase()).style(Style::default().fg(CYAN)),
+                        Cell::from(c.entropy_tier.clone()).style(Style::default().fg(TEXT)),
+                        Cell::from(format!("C{}", c.concurrency)),
+                        Cell::from(format!("{:.1}", c.agg_for_mode(agg_mode)))
+                            .style(Style::default().fg(GOLD).add_modifier(Modifier::BOLD)),
+                        Cell::from(format!("{:.1}", c.request_decode_tok_s.mean)),
+                        Cell::from(
+                            c.mean_acceptance_len
+                                .map(|v| format!("{v:.2}"))
+                                .unwrap_or_else(|| "--".into()),
+                        )
+                        .style(Style::default().fg(GREEN)),
+                        Cell::from(
+                            c.mtp_acceptance_rate
+                                .map(|v| format!("{:.0}%", v * 100.0))
+                                .unwrap_or_else(|| "--".into()),
+                        ),
+                        Cell::from(
+                            c.verify_steps_per_sec
+                                .map(|v| format!("{v:.1}"))
+                                .unwrap_or_else(|| "--".into()),
+                        ),
+                        Cell::from(format!("{:.1}ms", c.itl_ms.p95))
+                            .style(Style::default().fg(MUTED)),
+                    ])
+                    .style(Style::default().bg(if i % 2 == 1 { ROW_ALT } else { PANEL_BG }))
+                })
+                .collect();
+            let tbl = Table::new(
+                rows,
+                [
+                    Constraint::Length(5),
+                    Constraint::Min(11),
+                    Constraint::Length(4),
+                    Constraint::Length(7),
+                    Constraint::Length(7),
+                    Constraint::Length(6),
+                    Constraint::Length(6),
+                    Constraint::Length(8),
+                    Constraint::Length(9),
+                ],
+            )
+            .header(header)
+            .block(panel_block("NVIDIA SPEED-Bench Throughput"));
+            frame.render_widget(tbl, sb_cols[sb_col_idx.min(sb_cols.len() - 1)]);
+        } else if qual.is_empty()
+            && let Some(ref sb) = view.speed_bench_result
+        {
+            let msg = sb
+                .error
+                .as_deref()
+                .unwrap_or("SPEED-Bench completed with no cells.");
+            frame.render_widget(
+                Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(RED))))
+                    .wrap(Wrap { trim: true })
+                    .block(panel_block("NVIDIA SPEED-Bench")),
+                sb_cols[0],
+            );
+        }
     }
 }
 
@@ -3245,6 +3436,9 @@ mod screenshot_gen {
             tetris_result: None,
             eval_results: Vec::new(),
             tool_eval_result: None,
+            speed_bench_qual: Vec::new(),
+            speed_bench_tp: Vec::new(),
+            speed_bench_result: None,
             live_topology: Some(local_topo),
             live_metrics: inst0.initial_metrics.clone(),
             last_report: None,

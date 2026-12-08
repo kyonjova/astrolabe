@@ -974,6 +974,96 @@ pub struct ToolEvalResult {
     pub not_passed: Vec<ToolEvalNotPassed>,
 }
 
+/// One domain cell in the NVIDIA SPEED-Bench Qualitative track (11 semantic domains).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SpeedBenchCategoryCell {
+    pub category: String,
+    pub prompts_total: usize,
+    pub prompts_ok: usize,
+    pub prompts_failed: usize,
+    pub turns_completed: usize,
+    pub concurrency: usize,
+    pub wall_s: f64,
+    pub total_prompt_tokens: u64,
+    pub total_completion_tokens: u64,
+    pub aggregate_tok_s: f64,
+    pub request_decode_tok_s: SummaryStats,
+    pub ttft_ms: SummaryStats,
+    pub itl_ms: SummaryStats,
+    /// Mean acceptance length τ = Δgenerated_tokens / Δverify_steps (1.0 without speculation).
+    pub mean_acceptance_len: Option<f64>,
+    pub mtp_acceptance_rate: Option<f64>,
+    pub verify_steps_per_sec: Option<f64>,
+    pub effective_weight_bandwidth_gb_s: Option<f64>,
+    pub metrics_delta: Option<HeliosMetricsDelta>,
+    pub error_samples: Vec<String>,
+}
+
+/// One (ISL, entropy_tier, concurrency) cell in the NVIDIA SPEED-Bench Throughput track.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SpeedBenchThroughputCell {
+    pub isl_label: String,
+    pub isl_target_tokens: usize,
+    pub entropy_tier: String,
+    pub concurrency: usize,
+    pub prompts_total: usize,
+    pub prompts_ok: usize,
+    pub prompts_failed: usize,
+    pub wall_s: f64,
+    pub total_prompt_tokens: u64,
+    pub total_completion_tokens: u64,
+    /// Strict full-C overlap decode aggregate tok/s.
+    pub aggregate_tok_s: f64,
+    /// Sustained batch decode aggregate tok/s.
+    pub sustained_agg_tok_s: f64,
+    pub request_decode_tok_s: SummaryStats,
+    pub ttft_ms: SummaryStats,
+    pub itl_ms: SummaryStats,
+    pub mean_acceptance_len: Option<f64>,
+    pub mtp_acceptance_rate: Option<f64>,
+    pub verify_steps_per_sec: Option<f64>,
+    pub effective_weight_bandwidth_gb_s: Option<f64>,
+    pub metrics_delta: Option<HeliosMetricsDelta>,
+    pub error_samples: Vec<String>,
+}
+
+impl SpeedBenchThroughputCell {
+    pub fn agg_for_mode(&self, mode: crate::cli::AggMode) -> f64 {
+        match mode {
+            crate::cli::AggMode::Overlap => self.aggregate_tok_s,
+            crate::cli::AggMode::Sustained => {
+                if self.sustained_agg_tok_s > 0.0 {
+                    self.sustained_agg_tok_s
+                } else {
+                    self.aggregate_tok_s
+                }
+            }
+        }
+    }
+}
+
+/// Aggregate result for NVIDIA SPEED-Bench (Qualitative and/or Throughput tracks).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SpeedBenchResult {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub dataset_source: String,
+    pub learned_drafter: bool,
+    pub max_tokens_per_turn: usize,
+    pub per_category_cap: Option<usize>,
+    pub skipped_placeholder_count: usize,
+    pub skipped_isls: Vec<String>,
+    pub wall_s: f64,
+    /// Macro-averaged mean acceptance length τ across all Qualitative domains.
+    pub macro_acceptance_len: Option<f64>,
+    /// Macro-averaged MTP acceptance rate across all Qualitative domains.
+    pub macro_mtp_acceptance_rate: Option<f64>,
+    /// Macro-averaged per-request decode tok/s across all Qualitative domains.
+    pub macro_decode_tok_s: Option<f64>,
+    pub qualitative: Vec<SpeedBenchCategoryCell>,
+    pub throughput: Vec<SpeedBenchThroughputCell>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AstrolabeReport {
     pub provenance: Provenance,
@@ -988,6 +1078,8 @@ pub struct AstrolabeReport {
     pub evals: Vec<EvalProfileResult>,
     #[serde(default)]
     pub tool_eval: Option<ToolEvalResult>,
+    #[serde(default)]
+    pub speed_bench: Option<SpeedBenchResult>,
     pub telemetry: TelemetrySummary,
 }
 

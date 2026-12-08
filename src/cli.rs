@@ -145,6 +145,40 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub tool_eval_args: Option<String>,
 
+    /// Local file or directory of prepared NVIDIA SPEED-Bench data (`test.jsonl` or `test.parquet`).
+    /// When omitted, Astrolabe uses `~/.cache/astrolabe/speed-bench/` and auto-prepares on first run.
+    #[arg(long, global = true)]
+    pub speed_bench_data: Option<PathBuf>,
+
+    /// Stratified prompts per domain (Qualitative) or per (ISL, entropy) bucket (Throughput).
+    /// Pass `0` for the full split (all 880 Qualitative prompts); omit for profile default (Quick=3, Standard/C1=5, Full=all).
+    #[arg(long, global = true)]
+    pub speed_bench_per_category: Option<usize>,
+
+    /// Comma-separated Qualitative domains to run (e.g. `coding,math,rag,writing`). Empty = all 11 domains.
+    #[arg(long, value_delimiter = ',', global = true)]
+    pub speed_bench_categories: Option<Vec<String>>,
+
+    /// Comma-separated Throughput ISL buckets (e.g. `1k,2k,8k,16k,32k,100k`). Clamped to server max_model_len.
+    #[arg(long, value_delimiter = ',', global = true)]
+    pub speed_bench_isls: Option<Vec<String>>,
+
+    /// Comma-separated Throughput entropy tiers (`low_entropy,mixed,high_entropy`).
+    #[arg(long, value_delimiter = ',', global = true)]
+    pub speed_bench_entropies: Option<Vec<String>>,
+
+    /// Override concurrency for SPEED-Bench Qualitative track (default: 1 for canonical acceptance length τ).
+    #[arg(long, global = true)]
+    pub speed_bench_concurrency: Option<usize>,
+
+    /// Max output tokens per turn for SPEED-Bench (default: 1024 on Quick/Standard/C1, 4096 on Full).
+    #[arg(long, global = true)]
+    pub speed_bench_max_tokens: Option<usize>,
+
+    /// Skip rows whose gated upstream source (e.g. `cais/hle`) cannot be resolved without HF auth instead of failing.
+    #[arg(long, default_value_t = false, global = true)]
+    pub speed_bench_skip_gated: bool,
+
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -277,6 +311,25 @@ pub enum SuiteKind {
     /// SeraphimSerapis tool-eval-bench (92 multi-turn tool-calling scenarios, leaderboard settings).
     #[value(alias = "tool-eval-bench")]
     ToolEval,
+    /// NVIDIA SPEED-Bench Qualitative track (11 domains, 880 prompts; measures per-domain acceptance length τ).
+    #[value(alias = "speedbench", alias = "speed-qual")]
+    SpeedBench,
+    /// NVIDIA SPEED-Bench Throughput track (ISL 1K-100K × low/mixed/high entropy × concurrency sweep).
+    #[value(alias = "speed-tp", alias = "speedbench-throughput")]
+    SpeedBenchThroughput,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeedBenchOptions {
+    pub data_path: Option<PathBuf>,
+    pub per_category: Option<usize>,
+    pub categories: Vec<String>,
+    pub isls: Vec<String>,
+    pub entropies: Vec<String>,
+    pub qualitative_concurrency: Option<usize>,
+    pub max_tokens: Option<usize>,
+    pub skip_gated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -292,6 +345,7 @@ pub struct EvalOptions {
     pub tool_eval_temperature: f64,
     pub tool_eval_bin: Option<PathBuf>,
     pub tool_eval_args: Option<String>,
+    pub speed_bench: SpeedBenchOptions,
 }
 
 impl Default for EvalOptions {
@@ -307,6 +361,7 @@ impl Default for EvalOptions {
             tool_eval_temperature: 0.0,
             tool_eval_bin: None,
             tool_eval_args: None,
+            speed_bench: SpeedBenchOptions::default(),
         }
     }
 }
@@ -407,6 +462,16 @@ impl RunConfig {
                 tool_eval_temperature: cli.tool_eval_temperature,
                 tool_eval_bin: cli.tool_eval_bin.clone(),
                 tool_eval_args: cli.tool_eval_args.clone(),
+                speed_bench: SpeedBenchOptions {
+                    data_path: cli.speed_bench_data.clone(),
+                    per_category: cli.speed_bench_per_category,
+                    categories: cli.speed_bench_categories.clone().unwrap_or_default(),
+                    isls: cli.speed_bench_isls.clone().unwrap_or_default(),
+                    entropies: cli.speed_bench_entropies.clone().unwrap_or_default(),
+                    qualitative_concurrency: cli.speed_bench_concurrency,
+                    max_tokens: cli.speed_bench_max_tokens,
+                    skip_gated: cli.speed_bench_skip_gated,
+                },
             },
         }
     }

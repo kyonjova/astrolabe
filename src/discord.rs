@@ -8,7 +8,8 @@ use crate::cli::RunConfig;
 use crate::models::{
     AstrolabeReport, ClusterTopology, DecodeCellResult, DeepContextDecodePoint, DiscoveredInstance,
     EffectiveTemperature, EvalProfileResult, MixedSuiteResult, PrefillPointResult,
-    PrefixCacheCheckResult, SmokeCheckResult, TelemetrySummary, TetrisSuiteResult, ToolEvalResult,
+    PrefixCacheCheckResult, SmokeCheckResult, SpeedBenchResult, TelemetrySummary,
+    TetrisSuiteResult, ToolEvalResult,
 };
 
 const DISCORD_MAX_CHARS: usize = 1980;
@@ -30,6 +31,7 @@ pub struct DiscordSummaryInput<'a> {
     pub tetris: Option<&'a TetrisSuiteResult>,
     pub evals: &'a [EvalProfileResult],
     pub tool_eval: Option<&'a ToolEvalResult>,
+    pub speed_bench: Option<&'a SpeedBenchResult>,
 }
 
 pub fn format_from_report(report: &AstrolabeReport) -> String {
@@ -78,6 +80,7 @@ pub fn format_from_report(report: &AstrolabeReport) -> String {
         tetris: report.tetris.as_ref(),
         evals: &report.evals,
         tool_eval: report.tool_eval.as_ref(),
+        speed_bench: report.speed_bench.as_ref(),
     })
 }
 
@@ -129,6 +132,7 @@ pub fn format_from_live(
         tetris: view.tetris_result.as_ref(),
         evals: &view.eval_results,
         tool_eval: view.tool_eval_result.as_ref(),
+        speed_bench: view.speed_bench_result.as_ref(),
     })
 }
 
@@ -274,6 +278,26 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         && let Some(sc) = te.final_score
     {
         pills.push(format!("**ToolEval** `{sc:.0}/100`"));
+    }
+    if let Some(sb) = inp.speed_bench {
+        if let Some(tau) = sb.macro_acceptance_len {
+            let mtp = sb
+                .macro_mtp_acceptance_rate
+                .map(|v| format!(" *({:.0}% MTP)*", v * 100.0))
+                .unwrap_or_default();
+            pills.push(format!("**SPEED-Qual** `τ={tau:.2}`{mtp}"));
+        }
+        if let Some(best_tp) = sb.throughput.iter().max_by(|a, b| {
+            a.agg_for_mode(agg_mode)
+                .total_cmp(&b.agg_for_mode(agg_mode))
+        }) {
+            pills.push(format!(
+                "**SPEED-TP** `{:.1} t/s` *({}·C{})*",
+                best_tp.agg_for_mode(agg_mode),
+                best_tp.isl_label.to_uppercase(),
+                best_tp.concurrency
+            ));
+        }
     }
     if !pills.is_empty() {
         out.push('\n');
@@ -693,6 +717,109 @@ fn render_summary(inp: &DiscordSummaryInput<'_>, compact: bool) -> String {
         ));
     }
 
+    // 7. NVIDIA SPEED-Bench (Qualitative & Throughput)
+    if let Some(sb) = inp.speed_bench {
+        if !sb.qualitative.is_empty() {
+            if !table.is_empty() {
+                table.push('\n');
+            }
+            let partial_tag = if sb.skipped_placeholder_count > 0 {
+                format!(" (-{} gated)", sb.skipped_placeholder_count)
+            } else {
+                String::new()
+            };
+            table.push_str(&format!(
+                "SPEED-BENCH · Qualitative ({} dom{partial_tag})\n",
+                sb.qualitative.len()
+            ));
+            table.push_str(SECTION_RULE);
+            table.push('\n');
+            table.push_str("Domain         τ    MTP  Dec/r   Stp  Rel\n");
+            let max_tau = sb
+                .qualitative
+                .iter()
+                .filter_map(|c| c.mean_acceptance_len)
+                .reduce(f64::max)
+                .unwrap_or(1.0);
+            let rows_to_show: Vec<&crate::models::SpeedBenchCategoryCell> = if compact
+                && sb.qualitative.len() > 6
+            {
+                let mut sorted: Vec<_> = sb.qualitative.iter().collect();
+                sorted.sort_by(|a, b| {
+                    b.mean_acceptance_len
+                        .unwrap_or(0.0)
+                        .total_cmp(&a.mean_acceptance_len.unwrap_or(0.0))
+                });
+                let mut picked = sorted[..3].to_vec();
+                picked.extend_from_slice(&sorted[sorted.len() - 3..]);
+                picked
+            } else {
+                sb.qualitative.iter().collect()
+            };
+            for c in rows_to_show {
+                let tau_val = c.mean_acceptance_len.unwrap_or(0.0);
+                let bar = hairline_bar(tau_val, max_tau, 5);
+                table.push_str(&format!(
+                    "{:<12} {:>4} {:>5} {:>6.1} {:>5} {bar}\n",
+                    truncate_chars(&c.category, 12),
+                    c.mean_acceptance_len
+                        .map(|v| format!("{v:.2}"))
+                        .unwrap_or_else(|| "--".into()),
+                    c.mtp_acceptance_rate
+                        .map(|v| format!("{:.0}%", v * 100.0))
+                        .unwrap_or_else(|| "--".into()),
+                    c.request_decode_tok_s.mean,
+                    c.verify_steps_per_sec
+                        .map(|v| format!("{v:.1}"))
+                        .unwrap_or_else(|| "--".into()),
+                ));
+            }
+            if let Some(tau) = sb.macro_acceptance_len {
+                table.push_str(&format!(
+                    "Macro avg: τ={tau:.2} · MTP {} · Dec {}\n",
+                    sb.macro_mtp_acceptance_rate
+                        .map(|v| format!("{:.0}%", v * 100.0))
+                        .unwrap_or_else(|| "--".into()),
+                    sb.macro_decode_tok_s
+                        .map(|v| format!("{v:.1} t/s"))
+                        .unwrap_or_else(|| "--".into()),
+                ));
+            }
+        }
+        if !sb.throughput.is_empty() {
+            if !table.is_empty() {
+                table.push('\n');
+            }
+            table.push_str("SPEED-BENCH · Throughput\n");
+            table.push_str(SECTION_RULE);
+            table.push('\n');
+            table.push_str("ISL  Ent   C    Agg  /Req    τ   MTP   ITL\n");
+            let max_rows = if compact { 6 } else { 12 };
+            for c in sb.throughput.iter().take(max_rows) {
+                let ent = match c.entropy_tier.as_str() {
+                    "low_entropy" => "low",
+                    "high_entropy" => "high",
+                    other => other,
+                };
+                table.push_str(&format!(
+                    "{:<4} {:<5} C{:<2} {:>5.1} {:>5.1} {:>4} {:>5} {:>5}\n",
+                    c.isl_label.to_uppercase(),
+                    truncate_chars(ent, 5),
+                    c.concurrency,
+                    c.agg_for_mode(agg_mode),
+                    c.request_decode_tok_s.mean,
+                    c.mean_acceptance_len
+                        .map(|v| format!("{v:.2}"))
+                        .unwrap_or_else(|| "--".into()),
+                    c.mtp_acceptance_rate
+                        .map(|v| format!("{:.0}%", v * 100.0))
+                        .unwrap_or_else(|| "--".into()),
+                    fmt_ms_compact(c.itl_ms.p95),
+                ));
+            }
+        }
+    }
+
     if !table.is_empty() {
         out.push_str("```text\n");
         out.push_str(table.trim_end());
@@ -979,6 +1106,7 @@ mod tests {
             tetris: None,
             evals: &[],
             tool_eval: None,
+            speed_bench: None,
         });
         assert!(out.contains("Astrolabe"));
         assert!(out.contains("Inkling-2-Mini"));
@@ -1065,6 +1193,7 @@ mod tests {
             tetris: None,
             evals: &[],
             tool_eval: None,
+            speed_bench: None,
         });
         assert!(out.contains("**Prefill** `3,251 t/s`"));
         assert!(out.contains("16385"));
@@ -1167,11 +1296,100 @@ mod tests {
             tetris: None,
             evals: &[],
             tool_eval: None,
+            speed_bench: None,
         });
         assert!(out.contains("**NVIDIA GB300** `gb300`"));
         assert!(out.contains("T `1.0` *(clamped)*"));
         assert!(out.contains("13.3 agg (58.2/req"));
         assert!(out.contains("ITL p95/max -- / --"));
         assert!(!out.contains("0ms / 0ms"));
+    }
+
+    #[test]
+    fn discord_renders_speed_bench_pills_and_tables() {
+        let cfg = RunConfig {
+            seed: 42,
+            profile: Profile::Standard,
+            max_concurrency: 8,
+            concurrency_levels: vec![1, 8],
+            max_prefill_tokens: 32_768,
+            decode_tokens: 777,
+            c1_decode_tokens: 2025,
+            decode_temperature: None,
+            no_thinking: false,
+            thinking_budget: None,
+            agg_mode: crate::cli::AggMode::Overlap,
+            suites: vec![SuiteKind::SpeedBench, SuiteKind::SpeedBenchThroughput],
+            save_trace: None,
+            replay_trace: None,
+            json_out: None,
+            eval: Default::default(),
+        };
+        let sb = SpeedBenchResult {
+            ok: true,
+            macro_acceptance_len: Some(3.14),
+            macro_mtp_acceptance_rate: Some(0.68),
+            macro_decode_tok_s: Some(74.2),
+            qualitative: vec![crate::models::SpeedBenchCategoryCell {
+                category: "coding".into(),
+                prompts_total: 5,
+                prompts_ok: 5,
+                mean_acceptance_len: Some(3.85),
+                mtp_acceptance_rate: Some(0.76),
+                verify_steps_per_sec: Some(22.1),
+                request_decode_tok_s: crate::models::SummaryStats {
+                    count: 5,
+                    mean: 85.1,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+            throughput: vec![crate::models::SpeedBenchThroughputCell {
+                isl_label: "16k".into(),
+                isl_target_tokens: 16384,
+                entropy_tier: "low_entropy".into(),
+                concurrency: 8,
+                aggregate_tok_s: 412.5,
+                mean_acceptance_len: Some(3.40),
+                mtp_acceptance_rate: Some(0.71),
+                request_decode_tok_s: crate::models::SummaryStats {
+                    count: 8,
+                    mean: 51.5,
+                    ..Default::default()
+                },
+                itl_ms: crate::models::SummaryStats {
+                    count: 100,
+                    p95: 24.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let topo = ClusterTopology::default();
+        let out = format_discord_summary(&DiscordSummaryInput {
+            model_id: "Amazon-Ergo",
+            max_model_len: Some(147_456),
+            prefill_chunk_size: Some(4096),
+            effective_temp: None,
+            config: &cfg,
+            topology: &topo,
+            telemetry: None,
+            smoke_checks: &[],
+            prefill_points: &[],
+            prefix_cache: None,
+            deep_context: &[],
+            decode_cells: &[],
+            mixed: None,
+            tetris: None,
+            evals: &[],
+            tool_eval: None,
+            speed_bench: Some(&sb),
+        });
+        assert!(out.contains("**SPEED-Qual** `τ=3.14` *(68% MTP)*"));
+        assert!(out.contains("**SPEED-TP** `412.5 t/s` *(16K·C8)*"));
+        assert!(out.contains("SPEED-BENCH · Qualitative"));
+        assert!(out.contains("SPEED-BENCH · Throughput"));
+        assert!(out.chars().count() <= DISCORD_MAX_CHARS);
     }
 }
